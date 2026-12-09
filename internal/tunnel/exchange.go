@@ -29,8 +29,8 @@ const (
 	// whole before the upstream is contacted, so a stream that is cut or forged
 	// can never leave a write half done; a larger body is refused.
 	httpBodyLimit = 8 << 20
-	responseChunk     = 32 << 10
-	initialWindow     = 1 << 20
+	responseChunk = 32 << 10
+	initialWindow = 1 << 20
 )
 
 // window is the credit the peer has granted for DATA frames of one stream.

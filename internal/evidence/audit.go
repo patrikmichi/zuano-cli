@@ -37,10 +37,10 @@ type checkpoint struct {
 // auditCheck recomputes the Merkle root of every audit hour from the exported
 // rows and compares it with the signed checkpoint the bundle carries for it.
 type auditCheck struct {
-	res        *Result
-	orgID      string
-	from, to   time.Time
-	userKeys   []signing.Key
+	res       *Result
+	orgID     string
+	from, to  time.Time
+	userKeys  []signing.Key
 	byHour    map[time.Time][]auditLeaf
 	lastID    int64
 	partsSeen []int

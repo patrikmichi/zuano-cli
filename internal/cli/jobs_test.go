@@ -26,7 +26,7 @@ func jobStates(states ...string) func(http.ResponseWriter, map[string]any) {
 func TestRuns_ListPrintsATableAndTheNextCursor(t *testing.T) {
 	approvalsGateway(t, map[string]func(http.ResponseWriter, map[string]any){
 		"GET /api/v1/jobs?kind=agent_run&status=dead": reply(200, contractFixture(t, "jobs.json")),
-		"GET /api/v1/jobs":                            reply(200, contractFixture(t, "jobs.json")),
+		"GET /api/v1/jobs": reply(200, contractFixture(t, "jobs.json")),
 	})
 	out, err := runCommand(t, RunsCmd(), "list")
 	if err != nil {

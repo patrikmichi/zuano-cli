@@ -33,9 +33,9 @@ type fakeApp struct {
 	raw [][]byte
 	// tokens holds the bearer token of every signed request.
 	tokens []string
-	status  int
-	key     AgentKey
-	hints   []string
+	status int
+	key    AgentKey
+	hints  []string
 }
 
 func newFakeApp(t *testing.T) *fakeApp {

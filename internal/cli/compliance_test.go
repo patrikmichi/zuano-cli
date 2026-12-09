@@ -217,10 +217,10 @@ func TestComplianceExportDownloadsEveryVolume(t *testing.T) {
 	}
 
 	for name, body := range map[string]string{
-		"a gap":              `{"links":[{"volume":1,"url":"http://HOST/blob/1","filename":"a-001.zip"},{"volume":3,"url":"http://HOST/blob/2","filename":"a-003.zip"}]}`,
-		"a repeated volume":  `{"links":[{"volume":1,"url":"http://HOST/blob/1","filename":"a.zip"},{"volume":1,"url":"http://HOST/blob/2","filename":"b.zip"}]}`,
-		"a repeated name":    `{"links":[{"volume":1,"url":"http://HOST/blob/1","filename":"a.zip"},{"volume":2,"url":"http://HOST/blob/2","filename":"x/a.zip"}]}`,
-		"a foreign volume":   `{"links":[{"volume":1,"url":"http://HOST/blob/1","filename":"a.zip"},{"volume":2,"url":"http://evil.example/2","filename":"b.zip"}]}`,
+		"a gap":               `{"links":[{"volume":1,"url":"http://HOST/blob/1","filename":"a-001.zip"},{"volume":3,"url":"http://HOST/blob/2","filename":"a-003.zip"}]}`,
+		"a repeated volume":   `{"links":[{"volume":1,"url":"http://HOST/blob/1","filename":"a.zip"},{"volume":1,"url":"http://HOST/blob/2","filename":"b.zip"}]}`,
+		"a repeated name":     `{"links":[{"volume":1,"url":"http://HOST/blob/1","filename":"a.zip"},{"volume":2,"url":"http://HOST/blob/2","filename":"x/a.zip"}]}`,
+		"a foreign volume":    `{"links":[{"volume":1,"url":"http://HOST/blob/1","filename":"a.zip"},{"volume":2,"url":"http://evil.example/2","filename":"b.zip"}]}`,
 		"a volume that fails": `{"links":[{"volume":1,"url":"http://HOST/blob/1","filename":"a.zip"},{"volume":2,"url":"http://HOST/blob/missing","filename":"b.zip"}]}`,
 	} {
 		routes["GET /api/compliance/exports/exp_1/download"] = links(body)

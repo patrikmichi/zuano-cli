@@ -265,8 +265,8 @@ ZUANO_AGENT is set. A single-use token lasts an hour by default; a token with
 				body["requireApproval"] = requireApproval
 			}
 			var res struct {
-				Token     string `json:"token"`
-				ExpiresAt string `json:"expiresAt"`
+				Token     string            `json:"token"`
+				ExpiresAt string            `json:"expiresAt"`
 				Install   map[string]string `json:"install"`
 			}
 			raw, err := gatewayWrite(cmd, c, f.jsonOut, http.MethodPost, networkPath(n, "/enrollment-tokens"), body, &res)
@@ -840,7 +840,7 @@ func networksTestCmd() *cobra.Command {
 the round trip from the gateway to the broker and back, not from this machine.
 Exits 34 when no agent is online. A broker that does not answer in time is a
 refusal with its own sentence and exit 1.`,
-		Args:  cobra.ExactArgs(1),
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := approvalsClient(f.gatewayURL)
 			if err != nil {

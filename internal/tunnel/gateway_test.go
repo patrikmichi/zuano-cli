@@ -32,9 +32,9 @@ func newTestGateway(t *testing.T) *testGateway {
 
 // sealedRequest is what the gateway puts on the wire for one exchange.
 type sealedRequest struct {
-	env     OpenEnvelope
-	chunks  [][]byte
-	final   []byte
+	env    OpenEnvelope
+	chunks [][]byte
+	final  []byte
 	// lateData and lateFinal each follow final directly, so each would open if the agent let it.
 	lateData, lateFinal []byte
 	respKey             *ecdh.PrivateKey

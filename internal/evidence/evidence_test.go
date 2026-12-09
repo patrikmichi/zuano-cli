@@ -332,10 +332,10 @@ func TestVerify_CatchesRowsThatDoNotBelongInTheRange(t *testing.T) {
 		change func(*evidencetest.Bundle)
 		want   string
 	}{
-		"a row after the audit range": {func(b *evidencetest.Bundle) { b.Rows[5]["ts"] = "2026-10-05T00:00:00.000Z" }, "is outside the audit range"},
+		"a row after the audit range":   {func(b *evidencetest.Bundle) { b.Rows[5]["ts"] = "2026-10-05T00:00:00.000Z" }, "is outside the audit range"},
 		"a row of another organization": {func(b *evidencetest.Bundle) { b.Rows[0]["orgId"] = "org_other" }, "belongs to another organization"},
-		"ids out of order":                {func(b *evidencetest.Bundle) { b.Rows[0], b.Rows[1] = b.Rows[1], b.Rows[0] }, "is not in ascending id order"},
-		"a row without an id":             {func(b *evidencetest.Bundle) { delete(b.Rows[0], "id") }, "has no valid id"},
+		"ids out of order":              {func(b *evidencetest.Bundle) { b.Rows[0], b.Rows[1] = b.Rows[1], b.Rows[0] }, "is not in ascending id order"},
+		"a row without an id":           {func(b *evidencetest.Bundle) { delete(b.Rows[0], "id") }, "has no valid id"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -396,15 +396,15 @@ func TestVerify_RefusesEntriesThatCouldEscapeOrHideOthers(t *testing.T) {
 		extra func(*zip.Writer)
 		want  string
 	}{
-		"a parent directory":      {file("../outside.txt"), "has a name that is empty, absolute, outside the bundle"},
-		"a nested parent":         {file("evidence/../../outside.txt"), "has a name that is empty, absolute, outside the bundle"},
-		"an absolute path":        {file("/etc/cron.d/x"), "has a name that is empty, absolute, outside the bundle"},
-		"a windows path":          {file(`evidence\..\x`), "has a name that is empty, absolute, outside the bundle"},
-		"a drive letter":          {file("C:evil"), "has a name that is empty, absolute, outside the bundle"},
-		"a dot segment":           {file("evidence/./x"), "has a name that is empty, absolute, outside the bundle"},
-		"a doubled slash":         {file("evidence//x"), "has a name that is empty, absolute, outside the bundle"},
-		"a control character":     {file("evidence/x\x1b[2J"), "has a name that is empty, absolute, outside the bundle"},
-		"a directory":             {func(zw *zip.Writer) { _, _ = zw.Create("evidence/") }, "has a name that is empty, absolute, outside the bundle"},
+		"a parent directory":  {file("../outside.txt"), "has a name that is empty, absolute, outside the bundle"},
+		"a nested parent":     {file("evidence/../../outside.txt"), "has a name that is empty, absolute, outside the bundle"},
+		"an absolute path":    {file("/etc/cron.d/x"), "has a name that is empty, absolute, outside the bundle"},
+		"a windows path":      {file(`evidence\..\x`), "has a name that is empty, absolute, outside the bundle"},
+		"a drive letter":      {file("C:evil"), "has a name that is empty, absolute, outside the bundle"},
+		"a dot segment":       {file("evidence/./x"), "has a name that is empty, absolute, outside the bundle"},
+		"a doubled slash":     {file("evidence//x"), "has a name that is empty, absolute, outside the bundle"},
+		"a control character": {file("evidence/x\x1b[2J"), "has a name that is empty, absolute, outside the bundle"},
+		"a directory":         {func(zw *zip.Writer) { _, _ = zw.Create("evidence/") }, "has a name that is empty, absolute, outside the bundle"},
 		"a symbolic link": {func(zw *zip.Writer) {
 			h := &zip.FileHeader{Name: "evidence/link", Method: zip.Store}
 			h.SetMode(os.ModeSymlink | 0o777)

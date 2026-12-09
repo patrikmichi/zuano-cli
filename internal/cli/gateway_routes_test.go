@@ -1,0 +1,105 @@
+package cli
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+)
+
+type gatewayRoute struct {
+	method  string
+	pattern *regexp.Regexp
+}
+
+// gatewayRoutes is every method and path the gateway's API tree serves, one
+// "METHOD /path" per line, where {} is one path segment and {*} the rest.
+func gatewayRoutes(t *testing.T) []gatewayRoute {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "contracts", "gateway-routes.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var routes []gatewayRoute
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		method, path, _ := strings.Cut(line, " ")
+		expr := regexp.QuoteMeta(path)
+		expr = strings.ReplaceAll(expr, `\{\*\}`, `.+`)
+		expr = strings.ReplaceAll(expr, `\{\}`, `[^/]+`)
+		routes = append(routes, gatewayRoute{method, regexp.MustCompile("^" + expr + "$")})
+	}
+	return routes
+}
+
+// requireServedByGateway fails for every request the CLI made that the
+// gateway has no route for.
+func requireServedByGateway(t *testing.T, ps *packServer) {
+	t.Helper()
+	routes := gatewayRoutes(t)
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	var missing []string
+	for hit := range ps.hits {
+		method, path, _ := strings.Cut(hit, " ")
+		served := false
+		for _, r := range routes {
+			if r.method == method && r.pattern.MatchString(path) {
+				served = true
+				break
+			}
+		}
+		if !served {
+			missing = append(missing, hit)
+		}
+	}
+	sort.Strings(missing)
+	if len(missing) > 0 {
+		t.Errorf("the gateway serves no route for: %s", strings.Join(missing, ", "))
+	}
+	if len(ps.hits) == 0 {
+		t.Error("the command made no request")
+	}
+}
+
+func TestGatewayRouteTableMatchesRoutesTheCLIDependsOn(t *testing.T) {
+	routes := gatewayRoutes(t)
+	for _, want := range []string{"GET /api/v1/billing/usage", "GET /api/cli/sync/assignments", "POST /api/cli/token", "POST /api/cli/refresh", "GET /api/integrations", "POST /api/clockify/mcp"} {
+		method, path, _ := strings.Cut(want, " ")
+		found := false
+		for _, r := range routes {
+			found = found || (r.method == method && r.pattern.MatchString(path))
+		}
+		if !found {
+			t.Errorf("the route table has no %s", want)
+		}
+	}
+	for _, gone := range []string{"GET /api/marketplace/manifest", "GET /api/marketplace/plugin/a/b", "GET /api/org/usage"} {
+		method, path, _ := strings.Cut(gone, " ")
+		for _, r := range routes {
+			if r.method == method && r.pattern.MatchString(path) {
+				t.Errorf("the route table serves %s", gone)
+			}
+		}
+	}
+}
+
+func TestSyncOnlyCallsRoutesTheGatewayServes(t *testing.T) {
+	e := syncPackSetup(t, fixed(assignmentsDoc))
+	if out, err := runCommand(t, SyncCmd(), "--to", "claude", "--kind", "rules", "--yes"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	requireServedByGateway(t, e.gw)
+}
+
+func TestUsageReadsTheBillingRouteTheGatewayServes(t *testing.T) {
+	ps := packGateway(t, map[string]func(*packServer, http.ResponseWriter, *http.Request){
+		"GET /api/v1/billing/usage": jsonReply(200, contractFixture(t, "billing-usage.json")),
+	})
+	if out, err := runCommand(t, UsageCmd()); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	requireServedByGateway(t, ps)
+}

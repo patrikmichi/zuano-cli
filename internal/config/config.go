@@ -1,5 +1,5 @@
 // Package config provides persistent CLI configuration stored as JSON.
-// Config file: ~/.config/zuano/config.json
+// Config file: ~/.config/zuano/config.json (migrated from ~/.config/relay or ~/.config/gw)
 package config
 
 import (
@@ -154,13 +154,34 @@ func AgentMode() bool {
 	return false
 }
 
-// configDir returns ~/.config/zuano, creating it if necessary.
+// legacyConfigDirs are the names the config directory had before the rename.
+var legacyConfigDirs = []string{"relay", "gw"}
+
+// configDir returns ~/.config/zuano, creating it if necessary. When Zuano has
+// no directory yet, the first legacy directory holding a config.json is moved
+// in place; a directory without one belongs to some other tool and is left
+// alone.
 func configDir() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("resolve home directory: %w", err)
 	}
 	dir := filepath.Join(home, ".config", brand.Name)
+	if _, statErr := os.Stat(dir); errors.Is(statErr, os.ErrNotExist) {
+		for _, name := range legacyConfigDirs {
+			legacy := filepath.Join(home, ".config", name)
+			if _, err := os.Stat(filepath.Join(legacy, "config.json")); err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					continue
+				}
+				return "", fmt.Errorf("inspect legacy config: %w", err)
+			}
+			if err := os.Rename(legacy, dir); err != nil {
+				return "", fmt.Errorf("migrate %s to %s: %w", legacy, dir, err)
+			}
+			break
+		}
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", fmt.Errorf("create config dir %s: %w", dir, err)
 	}
@@ -432,6 +453,9 @@ func ResolveAgentEmail() (string, error) {
 // Returns an error (mentioning `zuano login`) when neither is available.
 func ResolveEmail() (string, error) {
 	if v := os.Getenv("ZUANO_EMAIL"); v != "" {
+		return v, nil
+	}
+	if v := os.Getenv("RELAY_EMAIL"); v != "" {
 		return v, nil
 	}
 	cfg, err := Load()

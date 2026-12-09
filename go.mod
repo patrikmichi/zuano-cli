@@ -6,9 +6,7 @@ module github.com/patrikmichi/zuano-cli
 // pinned to that major's latest patch release so CI always builds with a
 // current, security-patched compiler. ci.yml/release.yml both resolve their
 // Go version from this file (go-version-file) so they can't drift apart.
-go 1.26.0
-
-toolchain go1.26.9
+go 1.27.4
 
 require (
 	github.com/gorilla/websocket v1.5.3

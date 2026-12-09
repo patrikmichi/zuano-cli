@@ -175,7 +175,7 @@ func TestNormalizeGatewayURL_PermitsHTTPSAndLoopbackHTTP(t *testing.T) {
 	}
 }
 
-func TestLoad_IgnoresPreRenameConfigDir(t *testing.T) {
+func TestLoad_MigratesPreRenameConfigDir(t *testing.T) {
 	home := withTempHome(t)
 
 	oldDir := filepath.Join(home, ".config", "gw")
@@ -190,10 +190,26 @@ func TestLoad_IgnoresPreRenameConfigDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.GatewayURL != "" {
-		t.Errorf("GatewayURL: got %q, want empty: ~/.config/gw is no longer read", cfg.GatewayURL)
+	if cfg.GatewayURL != "https://old.example.com" {
+		t.Errorf("GatewayURL: got %q, want the migrated value", cfg.GatewayURL)
 	}
-	if _, err := os.Stat(oldDir); err != nil {
-		t.Errorf("~/.config/gw must stay untouched: %v", err)
+}
+
+func TestLoad_LeavesLegacyDirWithoutConfigAlone(t *testing.T) {
+	home := withTempHome(t)
+
+	foreign := filepath.Join(home, ".config", "gw")
+	if err := os.MkdirAll(foreign, 0o700); err != nil {
+		t.Fatalf("create dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(foreign, "settings.toml"), []byte("x=1"), 0o600); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+
+	if _, err := config.Load(); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(foreign, "settings.toml")); err != nil {
+		t.Errorf("a directory without config.json must stay untouched: %v", err)
 	}
 }

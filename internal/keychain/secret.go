@@ -12,7 +12,7 @@ func secretAccount(server, name string) string { return "mcp-env:" + server + ":
 // WriteSecret stores an environment value for an MCP server, so the agent's
 // config does not carry it.
 func WriteSecret(server, name, value string) error {
-	if err := keyring.Set(serviceName, secretAccount(server, name), value); err != nil {
+	if err := backendSet(serviceName, secretAccount(server, name), value); err != nil {
 		return fmt.Errorf("could not store %s for %s in the system keychain: %w", name, server, err)
 	}
 	return nil

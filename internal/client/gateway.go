@@ -241,7 +241,7 @@ func Resolve(gatewayURL string, opts ...ClientOption) (*Client, error) {
 		var unavailable *keychain.UnavailableError
 		switch {
 		case errors.As(err, &unavailable):
-			return nil, fmt.Errorf("keychain unavailable: %v. Use ZUANO_API_KEY for headless use", unavailable.Err)
+			return nil, fmt.Errorf("keychain unavailable: %v. Use ZUANO_API_KEY for headless use, or set ZUANO_CREDENTIAL_STORE=file to keep sessions in owner-only files", unavailable.Err)
 		default:
 			return nil, fmt.Errorf("%w; run `%s` to replace the stored session", err, brand.Cmd("login"))
 		}

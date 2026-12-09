@@ -88,10 +88,10 @@ func WriteProfileToken(profile Profile, gatewayOrigin, email string, data TokenD
 	if err != nil {
 		return fmt.Errorf("marshal token: %w", err)
 	}
-	if err := keyring.Set(serviceName, accountKey(profile, gatewayOrigin, email), string(raw)); err != nil {
+	if err := backendSet(serviceName, accountKey(profile, gatewayOrigin, email), string(raw)); err != nil {
 		return fmt.Errorf(
 			"could not store token in system keychain for %s@%s: %w\n"+
-				"On Linux, ensure a D-Bus session and gnome-keyring or kwallet is running",
+				"On Linux, ensure a D-Bus session and gnome-keyring or kwallet is running, or set "+StoreEnv+"=file to keep credentials in owner-only files",
 			email, gatewayOrigin, err,
 		)
 	}
@@ -131,7 +131,7 @@ func DeleteToken(gatewayOrigin, email string) error {
 
 // DeleteProfileToken is DeleteToken for an explicit profile.
 func DeleteProfileToken(profile Profile, gatewayOrigin, email string) error {
-	err := keyring.Delete(serviceName, accountKey(profile, gatewayOrigin, email))
+	err := backendDelete(serviceName, accountKey(profile, gatewayOrigin, email))
 	if err == keyring.ErrNotFound {
 		return nil
 	}
@@ -172,7 +172,7 @@ func (e *UnavailableError) Error() string { return "keychain unavailable: " + e.
 func (e *UnavailableError) Unwrap() error { return e.Err }
 
 func keyringGet(account string) (string, error) {
-	raw, err := keyring.Get(serviceName, account)
+	raw, err := backendGet(serviceName, account)
 	if err != nil && !errors.Is(err, keyring.ErrNotFound) {
 		return "", &UnavailableError{Err: err}
 	}
@@ -191,7 +191,7 @@ var unboundServices = []string{serviceName, legacyServiceName}
 // sign in: the entry carries no proof of which gateway issued it.
 func HasUnboundToken(email string) bool {
 	for _, svc := range unboundServices {
-		if _, err := keyring.Get(svc, unboundAccountKey(email)); err == nil {
+		if _, err := backendGet(svc, unboundAccountKey(email)); err == nil {
 			return true
 		}
 	}
@@ -201,7 +201,7 @@ func HasUnboundToken(email string) bool {
 // DeleteUnboundToken removes the email-only entries for email. Idempotent.
 func DeleteUnboundToken(email string) error {
 	for _, svc := range unboundServices {
-		err := keyring.Delete(svc, unboundAccountKey(email))
+		err := backendDelete(svc, unboundAccountKey(email))
 		if err != nil && err != keyring.ErrNotFound {
 			return fmt.Errorf("delete unbound token for %s: %w", email, err)
 		}

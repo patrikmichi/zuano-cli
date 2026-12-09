@@ -38,6 +38,10 @@ type Change struct {
 	Path    string `json:"path"`
 	File    string `json:"file"`
 	Line    int    `json:"line"`
+	// Before and After are the values on either side, as compact JSON; empty
+	// for an entry that was added or removed on that side.
+	Before string `json:"-"`
+	After  string `json:"-"`
 }
 
 // Impact is one row of the decision diff: a service and risk class whose mode

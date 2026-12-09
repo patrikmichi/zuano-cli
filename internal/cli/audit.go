@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -17,8 +18,8 @@ type auditFilter struct {
 }
 
 func (f *auditFilter) bind(cmd *cobra.Command, withSearch bool) {
-	cmd.Flags().StringVar(&f.from, "from", "", "First day, as YYYY-MM-DD")
-	cmd.Flags().StringVar(&f.to, "to", "", "Last day, as YYYY-MM-DD")
+	cmd.Flags().StringVar(&f.from, "from", "", "Start, as YYYY-MM-DD or an ISO 8601 timestamp")
+	cmd.Flags().StringVar(&f.to, "to", "", "End, as YYYY-MM-DD or an ISO 8601 timestamp")
 	if withSearch {
 		cmd.Flags().StringVar(&f.user, "user", "", "Only this user (email)")
 		cmd.Flags().StringVar(&f.service, "service", "", "Only this service")
@@ -33,8 +34,8 @@ func (f auditFilter) query(extra url.Values) (url.Values, error) {
 		if day.value == "" {
 			continue
 		}
-		if !usageDay.MatchString(day.value) {
-			return nil, fmt.Errorf("invalid --%s %q: use a date such as 2026-10-16", day.name, day.value)
+		if _, err := time.Parse(time.RFC3339, day.value); !usageDay.MatchString(day.value) && err != nil {
+			return nil, fmt.Errorf("invalid --%s %q: use a date such as 2026-10-16 or a timestamp such as 2026-10-16T08:30:00Z", day.name, day.value)
 		}
 		q.Set(day.name, day.value)
 	}

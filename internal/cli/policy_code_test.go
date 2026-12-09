@@ -553,24 +553,67 @@ func TestPolicyValidate_EveryDiagnosticCodeEndsWithThePolicyStatus(t *testing.T)
 	}
 }
 
-func TestPolicyDiffAndReleaseDiffReadTheGatewaysChanges(t *testing.T) {
-	policyGateway(t, routeMap{
+// The gateway answers a release's diff as the move from `against` to that
+// release. The stripe write mode goes off -> approval from rel_a to rel_b (a
+// tightening) and approval -> allowed from rel_b to rel_c (a loosening).
+func TestReleaseDiffsRunInTheDirectionTheyAreNamed(t *testing.T) {
+	ps := policyGateway(t, routeMap{
+		// a -> b: what moving from rel_a to rel_b changes.
+		"GET /api/v1/policy/releases/rel_b/diff": jsonReply(200, `{"changes":[{"path":"risk.matrix.stripe.write","kind":"tightening","before":"off","after":"approval"},{"path":"groups.new","kind":"neutral","before":null,"after":{}}]}`),
+		// rel_a measured from rel_b is the reverse move, which the gateway judges itself.
+		"GET /api/v1/policy/releases/rel_a/diff": jsonReply(200, `{"changes":[{"path":"risk.matrix.stripe.write","kind":"loosening","before":"approval","after":"off"},{"path":"groups.new","kind":"neutral","before":{},"after":null}]}`),
 		"GET /api/v1/policy/status":              jsonReply(200, `{"management":"dashboard","activeRelease":{"id":"rel_5","seq":5,"source":"api","createdAt":"2026-10-01"},"drift":{}}`),
-		"GET /api/v1/policy/releases/rel_5/diff": jsonReply(200, `{"changes":[{"path":"risk.matrix.stripe","kind":"tightening","file":"policy.yaml","line":4,"before":{"write":"off"},"after":{"write":"approval"}},{"path":"groups.new","kind":"neutral","after":{}}]}`),
-		"GET /api/v1/policy/releases/rel_6/diff": jsonReply(200, `{"changes":[]}`),
+		// live -> rel_5: the live policy is stricter than the release, so reaching the release loosens.
+		"GET /api/v1/policy/releases/rel_5/diff": jsonReply(200, `{"changes":[{"path":"risk.matrix.stripe.write","kind":"loosening","before":"approval","after":"allowed"},{"path":"groups.old","kind":"neutral","before":null,"after":{"x":1}}]}`),
 	})
+	if out, err := runCommand(t, PolicyCmd(), "releases", "diff", "rel_a", "rel_b"); err != nil ||
+		!strings.Contains(out, `~ risk.matrix.stripe.write: "off" -> "approval"  [tightening]`) || !strings.Contains(out, "+ groups.new: - -> {}  [neutral]") {
+		t.Errorf("a -> b: %q %v", out, err)
+	}
+	if got := ps.count("GET /api/v1/policy/releases/rel_b/diff"); got != 1 {
+		t.Errorf("a -> b asked the gateway about rel_b %d times", got)
+	}
+	if out, err := runCommand(t, PolicyCmd(), "releases", "diff", "rel_b", "rel_a"); err != nil ||
+		!strings.Contains(out, `~ risk.matrix.stripe.write: "approval" -> "off"  [loosening]`) || !strings.Contains(out, "- groups.new: {} -> -  [neutral]") {
+		t.Errorf("b -> a: %q %v", out, err)
+	}
+
+	// Active release -> live is the gateway's live -> active turned around.
 	out, err := runCommand(t, PolicyCmd(), "diff", "--live")
-	if err != nil || !strings.Contains(out, "~ risk.matrix.stripe  policy.yaml:4") || !strings.Contains(out, "+ groups.new") {
+	if err != nil || !strings.Contains(out, `~ risk.matrix.stripe.write: "allowed" -> "approval"  [tightening]`) || !strings.Contains(out, "- groups.old: {\"x\":1} -> -  [neutral]") {
 		t.Errorf("diff --live: %q %v", out, err)
 	}
-	if out, err := runCommand(t, PolicyCmd(), "releases", "diff", "rel_6", "rel_5"); err != nil || !strings.Contains(out, "No differences.") {
-		t.Errorf("releases diff: %q %v", out, err)
+	if strings.Contains(out, "loosening") {
+		t.Errorf("the direction was not reversed:\n%s", out)
 	}
-	if out, err := runCommand(t, PolicyCmd(), "releases", "diff", "rel_5", "live", "--json"); err != nil || !strings.Contains(out, `"changes"`) {
-		t.Errorf("releases diff --json: %q %v", out, err)
+	raw, err := runCommand(t, PolicyCmd(), "diff", "--live", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Changes []struct {
+			Path, Kind    string
+			Before, After json.RawMessage
+		} `json:"changes"`
+	}
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil || len(doc.Changes) != 2 {
+		t.Fatalf("--json: %q %v", raw, err)
+	}
+	if c := doc.Changes[0]; c.Kind != "tightening" || string(c.Before) != `"allowed"` || string(c.After) != `"approval"` {
+		t.Errorf("--json change = %+v", c)
+	}
+	if c := doc.Changes[1]; c.Kind != "neutral" || string(c.Before) != `{"x":1}` || string(c.After) != "null" {
+		t.Errorf("--json removed entry = %+v", c)
+	}
+	// A release against the live policy needs no reversal when live is the start.
+	if out, err := runCommand(t, PolicyCmd(), "releases", "diff", "live", "rel_5"); err != nil || !strings.Contains(out, "[loosening]") {
+		t.Errorf("live -> rel_5: %q %v", out, err)
 	}
 	if _, err := runCommand(t, PolicyCmd(), "diff"); err == nil {
 		t.Error("diff without --live")
+	}
+	if _, err := runCommand(t, PolicyCmd(), "releases", "diff", "live", "live"); err == nil {
+		t.Error("live against live")
 	}
 }
 
@@ -597,13 +640,13 @@ func TestCommandsWhoseRouteTheGatewayLacksSaySoInsteadOfA404(t *testing.T) {
 
 func TestReleaseDiffRefusalsKeepTheGatewaysSentence(t *testing.T) {
 	policyGateway(t, routeMap{
-		"GET /api/v1/policy/releases/rel_2/diff": jsonReply(409, `{"error":"policy_release_unverified","message":"Release rel_2 does not match its signature."}`),
-		"GET /api/v1/policy/releases/rel_3/diff": jsonReply(503, `{"error":"policy_signing_unavailable","message":"Releases cannot be checked right now."}`),
+		"GET /api/v1/policy/releases/rel_1/diff": jsonReply(409, `{"error":"policy_release_unverified","message":"Release rel_2 does not match its signature."}`),
+		"GET /api/v1/policy/releases/rel_4/diff": jsonReply(503, `{"error":"policy_signing_unavailable","message":"Releases cannot be checked right now."}`),
 	})
-	for id, want := range map[string]string{"rel_2": "does not match its signature", "rel_3": "cannot be checked right now"} {
-		_, err := runCommand(t, PolicyCmd(), "releases", "diff", id, "rel_1")
+	for to, want := range map[string]string{"rel_1": "does not match its signature", "rel_4": "cannot be checked right now"} {
+		_, err := runCommand(t, PolicyCmd(), "releases", "diff", "rel_0", to)
 		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "does not support") {
-			t.Errorf("%s: %v", id, err)
+			t.Errorf("%s: %v", to, err)
 		}
 	}
 }

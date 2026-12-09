@@ -30,7 +30,7 @@ Both commands need an organisation admin.
 | `zuano audit export [--from D] [--to D] [--format jsonl\|csv] [--user EMAIL] [--service] [--tool] [--outcome] [-o FILE] [--resume] [--org ID]` | `GET /api/org/{org}/observability/audit?...&cursor=` |
 
 `verify` asks the gateway to recompute the hash chain and check the signed
-checkpoints of a window of up to 31 days (the last day by default, widened to
+checkpoints of a window of up to 31 days (the last day by default, given as days or ISO 8601 timestamps, widened to
 whole UTC hours). Hours with no checkpoint yet are reported, not failed; a
 gateway without signing keys answers exit 73. It exits 0 when the log verifies and 1 when it does not,
 naming the first broken event. `export` pages through the events and writes

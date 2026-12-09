@@ -759,34 +759,75 @@ func reasonSuffix(reason string) string {
 	return ": " + textsafe.Clean(reason)
 }
 
-// fetchReleaseDiff reads how release id differs from against (another release
-// or "live"), as the gateway lists it.
-func fetchReleaseDiff(cmd *cobra.Command, c *client.Client, id, against string) ([]policyfile.Change, []byte, error) {
+// releaseChange is one entry of the gateway's release diff.
+type releaseChange struct {
+	Path   string          `json:"path"`
+	Kind   string          `json:"kind"`
+	File   string          `json:"file,omitempty"`
+	Line   int             `json:"line,omitempty"`
+	Before json.RawMessage `json:"before"`
+	After  json.RawMessage `json:"after"`
+}
+
+// reversed is the change seen from the other side: what was added was removed,
+// what loosened tightened.
+func (c releaseChange) reversed() releaseChange {
+	c.Before, c.After = c.After, c.Before
+	switch c.Kind {
+	case "loosening":
+		c.Kind = "tightening"
+	case "tightening":
+		c.Kind = "loosening"
+	}
+	return c
+}
+
+// fetchReleaseDiff reads the changes that moving from `from` to the release
+// `to` makes, as the gateway lists them. The gateway answers for a release
+// measured from another release or from the live policy; to show the move
+// from the release to the live policy, the answer is turned around.
+func fetchReleaseDiff(cmd *cobra.Command, c *client.Client, from, to string) ([]policyfile.Change, []byte, error) {
+	reverse := to == "live"
+	if reverse && from == "live" {
+		return nil, nil, errors.New("name a release on one side: the live policy cannot be compared with itself")
+	}
+	id, against := to, from
+	if reverse {
+		id, against = from, to
+	}
 	var doc struct {
-		Changes []struct {
-			Path   string          `json:"path"`
-			Kind   string          `json:"kind"`
-			File   string          `json:"file"`
-			Line   int             `json:"line"`
-			Before json.RawMessage `json:"before"`
-			After  json.RawMessage `json:"after"`
-		} `json:"changes"`
+		Changes []releaseChange `json:"changes"`
 	}
 	raw, err := gatewayJSON(cmd.Context(), c, http.MethodGet, "/api/v1/policy/releases/"+url.PathEscape(id)+"/diff?against="+url.QueryEscape(against), nil, &doc)
 	if err != nil {
 		return nil, nil, unsupportedYet(policyRouteError(err), "comparing policy releases")
 	}
-	var changes []policyfile.Change
 	absent := func(r json.RawMessage) bool { return len(r) == 0 || string(r) == "null" }
-	for _, c := range doc.Changes {
+	if reverse {
+		for i := range doc.Changes {
+			doc.Changes[i] = doc.Changes[i].reversed()
+		}
+		if raw, err = json.Marshal(doc); err != nil {
+			return nil, nil, err
+		}
+	}
+	var changes []policyfile.Change
+	for _, ch := range doc.Changes {
 		op := "changed"
 		switch {
-		case absent(c.Before) && !absent(c.After):
+		case absent(ch.Before) && !absent(ch.After):
 			op = "added"
-		case !absent(c.Before) && absent(c.After):
+		case !absent(ch.Before) && absent(ch.After):
 			op = "removed"
 		}
-		changes = append(changes, policyfile.Change{Op: op, Kind: c.Kind, Path: c.Path, File: c.File, Line: c.Line})
+		change := policyfile.Change{Op: op, Kind: ch.Kind, Path: ch.Path, File: ch.File, Line: ch.Line}
+		if !absent(ch.Before) {
+			change.Before = string(ch.Before)
+		}
+		if !absent(ch.After) {
+			change.After = string(ch.After)
+		}
+		changes = append(changes, change)
 	}
 	return changes, raw, nil
 }
@@ -796,7 +837,7 @@ func policyDiffCmd() *cobra.Command {
 	var live bool
 	cmd := &cobra.Command{
 		Use:   "diff --live",
-		Short: "Show how the live policy differs from the active release",
+		Short: "Show what changes from the active release to the live policy",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if !live {
@@ -844,7 +885,14 @@ func printChanges(out io.Writer, changes []policyfile.Change) {
 		if mark == "" {
 			mark = "~"
 		}
-		fmt.Fprintf(out, "  %s %s%s\n", mark, textsafe.Clean(c.Path), loc)
+		detail := ""
+		if c.Before != "" || c.After != "" {
+			detail = fmt.Sprintf(": %s -> %s", orDash(textsafe.Clean(c.Before)), orDash(textsafe.Clean(c.After)))
+		}
+		if c.Kind != "" {
+			detail += "  [" + textsafe.Clean(c.Kind) + "]"
+		}
+		fmt.Fprintf(out, "  %s %s%s%s\n", mark, textsafe.Clean(c.Path), detail, loc)
 	}
 }
 
@@ -958,7 +1006,7 @@ func policyReleasesCmd() *cobra.Command {
 	}
 	diff := &cobra.Command{
 		Use:   "diff <a> <b>",
-		Short: "Show what changed from release b to release a",
+		Short: "Show what changes in moving from release a to release b",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := policyClient(cmd.Context(), f.gatewayURL)

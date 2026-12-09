@@ -16,8 +16,8 @@ dashboard or from a file, is a numbered **release** that can be rolled back.
 | `zuano policy export [--format yaml\|json]` | yes | `GET /api/v1/policy/document` |
 | `zuano policy plan [--format table\|markdown\|json] [--out F] [--fail-on-loosening] [--detailed-exitcode]` | yes | `POST /api/v1/policy/plan` |
 | `zuano policy apply [--wait SECONDS] [--resume ID] [--auto-approve]` | yes | `POST /api/v1/policy/releases`, `GET /api/v1/policy/pending/{id}` |
-| `zuano policy status`, `diff --live` | yes | `GET /api/v1/policy/status`, `GET /api/v1/policy/releases/{id}/diff?against=live` |
-| `zuano policy releases [list]`, `show <id>`, `diff <a> <b>` | yes | `GET /api/v1/policy/releases[/{id}[/diff?against=]]` |
+| `zuano policy status`, `diff --live` | yes | `GET /api/v1/policy/status`, `GET /api/v1/policy/releases/{active}/diff?against=live`, shown from the active release to the live policy |
+| `zuano policy releases [list]`, `show <id>`, `diff <a> <b>` | yes | `GET /api/v1/policy/releases[/{id}]`; `diff` shows what moving from a to b changes (`GET .../{b}/diff?against={a}`); either side may be `live` |
 | `zuano policy rollback <id> [--yes]`, `freeze [--yes]` | yes | `POST /api/v1/policy/releases/{id}/rollback`, `/api/v1/policy/freeze` |
 | `zuano policy explain <service> <tool>` | yes | `GET /api/v1/risk-policy/preview`; also prints the file and line of the deciding rule |
 

@@ -147,3 +147,15 @@ func TestAudit_VerifyWithoutSigningKeysExitsNotConfigured(t *testing.T) {
 		t.Errorf("exit %d, %v", exitCodeOf(err), err)
 	}
 }
+
+func TestAudit_VerifyAcceptsTimestampsAsWellAsDays(t *testing.T) {
+	approvalsGateway(t, map[string]func(http.ResponseWriter, map[string]any){
+		"GET /api/admin/audit/verify?from=2026-10-16T08%3A30%3A00Z&to=2026-10-17": reply(200, contractFixture(t, "audit-verify-ok.json")),
+	})
+	if _, err := runCommand(t, AuditCmd(), "verify", "--from", "2026-10-16T08:30:00Z", "--to", "2026-10-17"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runCommand(t, AuditCmd(), "verify", "--from", "2026-10-16 08:30"); err == nil {
+		t.Error("a timestamp without a zone separator was accepted")
+	}
+}

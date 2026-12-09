@@ -172,3 +172,20 @@ func TestApprovalLinkStaysOnTheGatewaysOrigin(t *testing.T) {
 		}
 	}
 }
+
+func TestCallHold_ADeniedApprovalOnASingleCallExitsDenied(t *testing.T) {
+	for name, reply := range map[string]string{
+		"reason in the error data": `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"Approval apr_1 was denied by ann@example.com","data":{"reason":"approval_refused"}}}`,
+		"reason on the error":      `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"Approval apr_1 was denied by ann@example.com","reason":"approval_refused"}}`,
+	} {
+		newHoldGateway(t, reply)
+		_, err := runCommand(t, CallCmd(), "stripe", "create_refund")
+		if exitCodeOf(err) != exitDenied || err == nil || !strings.Contains(err.Error(), "denied by ann@example.com") {
+			t.Errorf("%s: exit %d, %v", name, exitCodeOf(err), err)
+		}
+	}
+	newHoldGateway(t, `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"boom"}}`)
+	if _, err := runCommand(t, CallCmd(), "stripe", "create_refund"); exitCodeOf(err) != 1 {
+		t.Errorf("an error without a reason must keep exit 1: %d", exitCodeOf(err))
+	}
+}

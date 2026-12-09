@@ -121,14 +121,51 @@ func gatewayPathUses(t *testing.T) []routeUse {
 	return uses
 }
 
+// pendingGatewayRoutes are routes the CLI calls that the gateway does not
+// serve yet; each command that uses one says so instead of failing on a 404.
+// An entry fails TestPendingGatewayRoutesAreStillMissing as soon as the route
+// is in gateway-routes.txt, so the list cannot outlive the gap.
+var pendingGatewayRoutes = []string{
+	"GET /api/admin/audit/verify",
+	"GET /api/v1/risk-policy/preview",
+	"GET /api/v1/policy/releases/{}/diff",
+}
+
+func pendingRoutes() []gatewayRoute {
+	var out []gatewayRoute
+	for _, p := range pendingGatewayRoutes {
+		method, path, _ := strings.Cut(p, " ")
+		out = append(out, gatewayRoute{method: method, path: path})
+	}
+	return out
+}
+
+func TestPendingGatewayRoutesAreStillMissing(t *testing.T) {
+	served := map[string]bool{}
+	for _, r := range gatewayRoutes(t) {
+		served[r.method+" "+r.path] = true
+	}
+	for _, p := range pendingGatewayRoutes {
+		if served[p] {
+			t.Errorf("the gateway now serves %s: remove it from pendingGatewayRoutes, and from the unsupported-yet handling of its command", p)
+		}
+	}
+}
+
 // A gateway path in the CLI's source must be one the gateway serves, with the
 // method it is called with. A path that is only the start of a longer one, such
 // as a base shared by several calls, must be the start of a served route.
 func TestEveryGatewayPathInTheCLIIsServedByTheGateway(t *testing.T) {
 	routes := gatewayRoutes(t)
 	var bad []string
+	pending := pendingRoutes()
 	for _, u := range gatewayPathUses(t) {
 		served := false
+		for _, r := range pending {
+			if (u.method == "" || r.method == u.method) && r.matches(u.path, false) {
+				served = true
+			}
+		}
 		for _, r := range routes {
 			if (u.method == "" || r.method == u.method) && r.matches(u.path, u.method == "") {
 				served = true

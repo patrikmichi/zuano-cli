@@ -102,14 +102,15 @@ func gatewayStatusError(status int, raw []byte) error {
 	if status == http.StatusUnauthorized {
 		return errTokenRevoked
 	}
-	return &gatewayRefusal{Code: doc.Error, text: text}
+	return &gatewayRefusal{Code: doc.Error, Status: status, text: text}
 }
 
 // gatewayRefusal is a refusal whose code has no exit status of its own for
 // every route; a command that knows what the code means there maps it.
 type gatewayRefusal struct {
-	Code string
-	text string
+	Code   string
+	Status int
+	text   string
 }
 
 func (e *gatewayRefusal) Error() string { return e.text }
@@ -186,4 +187,15 @@ func gatewayRequest(parent context.Context, c *client.Client, method, path strin
 		return resp.StatusCode, nil, fmt.Errorf("read response: %w", err)
 	}
 	return resp.StatusCode, raw, nil
+}
+
+// unsupportedYet turns the answer of a gateway that has no such route into a
+// sentence. A missing route answers 404 or 405 with no refusal code; a
+// resource that is not there answers a coded refusal, which passes through.
+func unsupportedYet(err error, what string) error {
+	var refusal *gatewayRefusal
+	if errors.As(err, &refusal) && refusal.Code == "" && (refusal.Status == http.StatusNotFound || refusal.Status == http.StatusMethodNotAllowed) {
+		return &ExitError{Code: 1, Msg: "this gateway does not support " + what + " yet"}
+	}
+	return err
 }

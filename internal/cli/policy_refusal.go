@@ -98,5 +98,22 @@ func policyRefusal(body []byte, env *mcpEnvelope) error {
 		}
 		return &ExitError{Code: code, Msg: textsafe.Clean(msg)}
 	}
+	if env != nil && env.Error != nil {
+		reason := env.Error.Reason
+		if reason == "" && len(env.Error.Data) > 0 {
+			var data struct {
+				Reason string `json:"reason"`
+			}
+			_ = json.Unmarshal(env.Error.Data, &data)
+			reason = data.Reason
+		}
+		if code, ok := refusalCodes[reason]; ok {
+			msg := env.Error.Message
+			if msg == "" {
+				msg = "blocked by policy"
+			}
+			return &ExitError{Code: code, Msg: textsafe.Clean(msg)}
+		}
+	}
 	return nil
 }

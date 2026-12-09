@@ -6,6 +6,22 @@ does not serve all of them yet; each section says where its shape comes from
 The gateway's contract tests should produce the documents in
 `internal/cli/testdata/contracts/`, which zuano's own tests read.
 
+## Gateway route list
+
+`internal/cli/testdata/contracts/gateway-routes.txt` lists every method and
+path of the gateway's API tree; a test holds each `/api/` path in the CLI's
+source to it. CI cannot reach the gateway's repository, so the list is
+refreshed by hand from a gateway checkout:
+
+```
+make gateway-routes GATEWAY=<gateway checkout>        # rewrite the list
+make gateway-routes-check GATEWAY=<gateway checkout>  # fail if it is out of date
+```
+
+A route the CLI calls that the gateway does not serve yet goes in
+`pendingGatewayRoutes` in `gateway_route_literals_test.go`; the test fails once
+the list contains it, so the entry is removed with the gap.
+
 ## Contract fixtures
 
 zuano's tests read each gateway document from a file. By default that is the
@@ -451,6 +467,12 @@ written by this client; the gateway's route tests do not produce one yet.
 Source: the gateway's `app/api/me/sessions/route.ts` and `lib/sessions`. The
 route does not list CLI sessions, which the risk policy plan asked for.
 
+## Audit
+
+| Route | Response |
+|---|---|
+| `GET /api/admin/audit/verify?from=&to=` | `{"ok", "from", "to", "events", "checkpoints", "firstBadSeq": null\|int, "reason": null\|text}`. Fixtures: `audit-verify-ok.json`, `audit-verify-broken.json` |
+
 Source: risk policy plan 5.10 and 5.13. The verify document is this client's
 decision. Exporting events uses the paged route under Observability below;
 zuano no longer calls `/api/admin/audit/export`.
@@ -482,6 +504,309 @@ export through the search route (instead of the streamed export route, which
 cannot be resumed) are this client's decisions. zuano sends `X-Request-Id:
 cli_<ulid>` and reads the gateway's `X-Request-Id`.
 
+## Risk policy preview
+
+`GET /api/v1/risk-policy/preview?service=&tool=&params=<json>&principal=`.
+Fixtures: `policy-preview-off.json`, `policy-preview-approval.json`,
+`policy-preview-platform.json`.
+
+```json
+{"service", "tool", "risk", "principal",
+ "decision": {"mode": "off|approval|allowed",
+              "source": "platform_block|org_tool_override|org_matrix|default",
+              "ruleId": null|text, "predicate": null|text,
+              "changeableBy": "platform|org_admin"}}
+```
+
+Source: risk policy plan 5.2 (`RiskDecision`) and 5.13 (the preview route). The
+`principal` parameter and the wrapper are this client's decision; the plan says
+the preview "explains the decision for a principal".
+
+## Billing
+
+`GET /api/v1/billing/status` (Bearer, any member). Fixture:
+`billing-status.json`, `billing-status-simulated.json`. Amounts are nano-euros.
+Source: the gateway's `lib/billing/status.ts`.
+
+```json
+{"plan": {"key", "display_name", "source": "default|stripe|admin|simulated",
+          "status": "active|trialing|past_due|canceled|none"},
+ "period": {"start", "end"}, "trial": {"ends_at": null|text, "used"},
+ "cancel_at_period_end", "scheduled_plan": null|text,
+ "verified", "verification": {...}, "suspended", "past_due",
+ "dunning": null|{"started_at", "day", "grace_ends_at"},
+ "payment_action_url": null|text, "overage_enabled", "spend_cap_nano": null|int,
+ "credit": {"granted_nano", "source", "expires_at": null|text},
+ "over_limit": {"<limit>": {"since", "grace_ends_at"}}, "billing_configured"}
+```
+
+`GET /api/v1/billing/usage?meter=&by=member|service|tool|source` (Bearer; `meter`
+picks the meter of the daily series, `by` the grouping of the tool calls).
+Fixture: `billing-usage.json`, `billing-usage-by-service.json`. Source:
+`lib/billing/usage-report.ts`.
+
+```json
+{"period": {"start", "end"},
+ "meters": [{"meter", "unit", "used", "included": null|number, "overage": "block|bill|none",
+             "percent": null|number, "projected", "projected_cost_nano", "meter_cap": null|number}],
+ "spend": {"billable_nano", "credit_nano", "credit_used_nano", "credit_remaining_nano",
+           "credit_source", "credit_expires_at": null|text, "beyond_credit_nano",
+           "cap_nano": null|int, "overage_enabled"},
+ "meta_tool_calls", "app_split": [...], "daily": {"meter", "days": [{"day", "quantity"}]},
+ "breakdown": {"by", "scope": "organization|member", "rows": [{"key", "label", "quantity"}]},
+ "over_limit": [{"key", "since", "grace_ends_at"}]}
+```
+
+`GET /api/v1/billing/credits` (Bearer, a personal session of an owner or
+administrator; an agent credential gets `403`). Fixture: `billing-credits.json`.
+Amounts are nano-euros (1 EUR is 1,000,000,000).
+
+```json
+{"balance_nano": int, "held_nano": int,
+ "buckets": [{"id", "kind": "purchase|grant", "remaining_nano", "granted_nano", "expires_at": null|text}],
+ "entries": [{"id", "kind": "topup|grant|refund|adjustment|expiry|reversal|dispute", "amount_nano": int, "created_at"}]}
+```
+
+`balance_nano` is what can be spent, `held_nano` what calls in flight hold back.
+`buckets` lists only credit that is still usable, soonest to expire first;
+`entries` are the latest 50 movements of money, without per-call usage. The
+checkout, promo code and auto top-up routes under the same path need a browser
+session and a passkey and are not offered by the CLI.
+
+Source: billing plan sections 5.1 (entitlement types), 3.1 (meter keys) and 9
+(what the commands print), and the gateway's `app/api/v1/billing/credits/route.ts`. The field layout is this client's reading of those
+types; `micros` are millionths of the currency unit.
+
+## Jobs and runs
+
+| Route | Response |
+|---|---|
+| `POST /api/runtime/run`, or a tool that starts background work | `202` `{"run_id", "job_id", "status": "queued"}`, or the same object as an MCP tool result's `structuredContent`. Fixture: `run-accepted.json` |
+| `GET /api/v1/jobs?kind=&status=&cursor=&limit=` | `{"items": [JOB], "nextCursor"?: text}`; `limit` is 1 to 200; the key is absent on the last page. Fixture: `jobs.json` |
+| `GET /api/v1/jobs/{id}` | `{"job": JOB}`. Fixture: `job.json` |
+| `POST /api/v1/jobs/{id}/cancel`, `POST /api/v1/jobs/{id}/retry` | `{"job": JOB}`; cancel of a finished job returns it unchanged; retry is admin-only and for `failed` or `dead` jobs (`409` `conflict` otherwise) |
+| `GET /api/runtime/runs/{id}` | `{"run": RUN, "job_id", "job_status"}`; `RUN` is `{"id", "status": "running\|succeeded\|failed\|timed_out\|killed\|cancelled\|pending_approval", "kind": "script\|agent\|prompt", "origin", "userEmail", "durationMs", "createdAt", "endedAt", "error", "exitCode", "contentHidden", "job_id", "job_status", "transcript": null\|{"model", "steps": [{"n", "cutOff"?, "calls": [{"tool", "args", "outcome", "result"}]}], "compactions"?: [{"beforeStep", "summary"}], "messages"?: [{"afterStep", "mode", "author", "text", "delivered"}], "usage": {"inputTokens", "outputTokens"}, "stop": null\|"completed\|max_steps\|timeout\|token_budget\|cancelled\|pending_approval\|model_error\|approval_denied\|approval_expired\|output_limit", "pending": [{"approvalId", "tool"}]}, "calls"}`. A run's own status wins over its job's, except a run still `running` whose job is finished; a failure stop (everything but `completed`, `cancelled`, `timeout` and `pending_approval`; also `cost_budget`, which the gateway does not send yet) makes the run failed. Another member's run is `contentHidden` for an administrator |
+| `POST /api/runtime/runs/{id}/cancel` | `{"cancelled": true}`; `409` `not_running` when it ended |
+| `POST /api/runtime/runs/{id}/messages` | `{"mode": "steer\|follow_up", "text"}` (at most 4 KB); `201` `{"message": {"id", "mode"}}`; `409` `not_running` or `message_limit_reached` (20 per run); `403` for an agent credential; `429` above 30 a minute |
+
+```json
+JOB = {"id": "job_<ulid>", "kind", "status": "queued|running|succeeded|failed|cancelled|dead",
+       "attempts", "progress": {name: number}, "error": null|text,
+       "createdAt", "startedAt": null|text, "finishedAt": null|text}
+```
+
+Source: the gateway's `lib/jobs/member-view.ts` and `lib/api/contract/jobs.ts`,
+and `gateway/openapi/v1.json`, which the contract test checks every `zuano runs`
+request against; read again against the core branch at 547f201. The statuses
+are the gateway's six: a job that will be retried is `queued` again, not
+`retrying`. The job routes take a CLI login as well as a browser session;
+a member sees the jobs they started, an administrator all of them, and no job
+input is returned. zuano treats an id that starts with `job_` as a job.
+
+The run routes are read against the workflows branch at ae0cbec
+(`lib/api/contract/runs.ts`, `lib/runtime/run-view.ts`,
+`lib/agent-runs/transcript.ts`); they answer with the v1 refusal documents.
+
+## Quota usage
+
+`zuano usage` reads `GET /api/v1/billing/usage` (Bearer; no query), the route
+and fixture described under billing above (`billing-usage.json`). It prints
+`meters[]` (`meter`, `unit`, `used`, `included`, `overage`) and the period end.
+The gateway has no `/api/org/usage`, no date range and no soft or hard limits.
+
+## Signed documents
+
+A document zuano acts on without a person reading it first carries an ed25519
+signature, checked against the keys pinned for the gateway (the same keys as
+signed downloads). The headers are `X-Content-Signature` (base64) and
+`X-Content-Signature-Key-Id`; the signature covers the canonical JSON of the
+response body (keys sorted at every depth, no whitespace). A body that is
+unsigned, signed by an unpinned key or altered ends the command with exit 4
+and nothing is used. Fixtures: none yet (the tests sign with a generated key).
+
+## Starter packs
+
+Admin routes need an owner or admin session and refuse the agent profile; a
+refusal by the plan is a `402` as described above. Responses marked *signed*
+carry the signature headers.
+
+| Route | Request and response |
+|---|---|
+| `GET /api/packs?category=&source=installed` | `{"packs": [{"slug", "displayName", "version", "category", "source": "platform\|org", "summary", "installed", "fit"}]}` |
+| `GET /api/packs/{slug}?version=` | `{"pack": {"slug", "displayName", "version", "summary", "category", "versions": [text], "connectors": [{"slug", "required", "credentialScope", "why"}], "skills": [name], "bundles": [name], "rules": [name], "readme"}}` |
+| `POST /api/packs/{slug}/plans` | `{"version"?, "params": {}, "mode": "install\|update"}` answers a *signed* PLAN |
+| `POST /api/packs/installs/{id}/plans` | `{"mode": "uninstall\|rollback", "toVersion"?, "disableConnectors"?}` answers a *signed* PLAN |
+| `POST /api/packs/plans/{planId}/apply` | `{"planHash", "decisions": {"<seq>": "keep\|take"}}` answers `202` `{"installId", "jobId"}`; `409` `{"error": "plan_stale"}` when the organisation changed since the plan; `401 step_up_required` when the plan loosens a control |
+| `GET /api/packs/installs`, `GET /api/packs/installs/{id}` | `{"installs": [INSTALL]}`, `{"install": INSTALL}` |
+| `POST /api/packs/validate` | `{"manifest"}` answers `{"errors": [{"path", "message"}]}`, empty when every reference resolves |
+| `POST /api/packs`, `POST /api/packs/{slug}/publish` | `{"manifest"}` answers `{"pack": {"slug"}}`; `{"version", "channel"}` publishes it |
+| `GET /api/cli/sync/assignments` | the member's ASSIGNMENTS, *signed*, with `ETag: "<revision>"`; `If-None-Match` answers `304` |
+
+```json
+PLAN = {"planId", "planHash", "mode", "pack": {"slug", "version", "name"}, "params": {},
+        "ops": [{"seq", "kind", "target": {}, "before", "after",
+                 "status": "apply|noop|conflict|skipped_plan|skipped_platform|skipped_missing",
+                 "loosens", "requires"?: {"feature"?, "limit"?, "requiredPlan"?}, "reason"?}],
+        "credentialPrompts": [{"slug", "name", "scope": "org|personal", "status": "connected|missing|expired",
+                               "neededBy": [text], "cliCommand", "connectUrl"}],
+        "summary": {"apply", "noop", "conflict", "skipped", "loosening"}, "expiresAt"}
+INSTALL = {"id", "status", "channel", "installedAt", "updateAvailable"?, "pack": {"slug", "version"},
+           "ops": [{"applySeq", "seq", "kind", "target", "status", "reason"?}]}
+ASSIGNMENTS = {"revision", "profiles": [{"id", "source": "pack", "name", "pack": {"slug", "version"},
+               "rules": [{"name", "description"?, "alwaysApply", "globs"?, "agents": ["all"|agent], "body", "sha256"}],
+               "skills": [{"resourceId", "versionId", "name", "version"}],
+               "bundles": [{"name", "version", "channel"}]}],
+               "connectRequired": [{"slug", "scope", "reason"}]}
+```
+
+Operation kinds: `connector.enable`, `connector.prompt`, `group.create`,
+`group.map`, `resource.enable`, `resource.assign`, `risk.cell`,
+`risk.override`, `approvals.approver_group`, `approvals.grant_max`,
+`workflow.create`, `sync_profile.upsert`. A plan is applied only with the
+`planHash` of the plan the person was shown.
+
+Source: starter packs plan (manifest, planner, apply, member delivery and CLI
+sections). The plan names the routes, the plan and assignments documents and
+the exit statuses; the `{"pack": ...}`, `{"installs": ...}` wrappers, the
+`validate` route, the `version` field of a delivered skill (the CLI installs
+by version) and the signature headers are this client's decisions. The plan
+asks for exit 20 on `plan_stale`; 20 is taken by a failed eval, so a stale
+plan exits 15 with the message to run `zuano pack plan` again.
+
+## Skills from sessions
+
+Routes under `/api/skills/from-session` (Bearer, personal session).
+
+| Route | Request and response |
+|---|---|
+| `GET /consent` | `{"statementVersion", "text"}`: the words a person accepts before an upload |
+| `POST /captures` | one of `{"source": "agent_run", "runId"}`, `{"source": "mcp_session", "sessionRef", "goal"}`, or `{"source": FORMAT, "session": SESSION, "clientRedacted": true, "turnRange": {"from", "to"}}`; each with `"consent": {"statementVersion"}` and optional `"redactTerms"`. Answers `201` `{"captureId", "turns", "toolCalls", "expiresAt", "redaction": {"counts", "placeholders"}}`; `413` too large (exit 22); `422` unparseable with a message (exit 2) |
+| `POST /captures/{id}/extract` | `{"mode": "new_skill\|eval_cases", "targetResourceId"?, "setId"?}` answers `{"extractionId", "jobId"}` |
+| `GET /extractions/{id}` | `{"extraction": {"id", "status": "queued\|running\|ready\|failed\|superseded", "error"?, "injectionFlag", "proposal": {"name", "description", "instructions", "connectors": [slug], "cases": [], "warnings": []}}}` |
+| `POST /extractions/{id}/accept` | `{"proposal", "mode", "targetResourceId"?, "setId"?, "then"?: "evals\|evals_optimize"}` answers `{"resourceId", "versionId", "setId", "catalogUrl"}` |
+| `GET /captures`, `GET /captures/{id}`, `DELETE /captures/{id}` | `{"captures": [{"id", "source", "status", "createdAt", "expiresAt", "skill"?: {"id", "name"}}]}`; `{"capture": {...row, "turns", "toolCalls", "redaction": {"counts"}}}` |
+
+`SESSION` is `zuano.session/v1`: `{"format", "source", "agent"?, "title"?,
+"startedAt"?, "endedAt"?, "cwdHint"?, "turns": [{"i", "role": "user\|assistant\|tool",
+"text", "toolCalls"?: [{"id"?, "name", "service"?, "tool"?, "kind":
+"gateway\|mcp_other\|builtin", "argsPreview", "resultPreview"?, "outcome"?}],
+"sidechain"?}], "stats", "redaction": {"rulesVersion", "clientRedacted",
+"counts", "placeholders"}}`. The CLI sends it already redacted; the gateway
+redacts again and its report is the one shown. A turn is at most 8,000
+characters, arguments 1,000 and results 1,500, and a session at most 400 turns.
+
+The redaction rules are the file `internal/redact/redaction-rules.json`
+(`zuano.redaction/v1`). The gateway's copy must be byte-identical; with
+`ZUANO_CONTRACT_FIXTURES` set to the gateway's fixtures, a test fails when
+`redaction-rules.json` there differs.
+
+Personal skills (this client's decisions; the plan names the scope and the
+flags only): `POST /api/marketplace/publish` takes an optional multipart field
+`scope` (`personal` or `org`) and answers `scope` and, for a skill awaiting
+review, `reviewUrl`; `GET /api/marketplace/skills?scope=personal` answers
+`{"skills": [{"id", "slug", "name", "version", "sizeBytes", "createdAt",
+"promotion": {"state"}?}]}`; `POST /api/marketplace/resources/{id}/promote`
+answers `202` `{"versionId", "state", "reviewUrl"}`; and the signed assignments
+document gains `"personalSkills": [{"resourceId", "versionId", "name",
+"version"}]`, which `zuano sync` installs for the member's devices.
+
+Source: session-to-skill plan (normalized session, privacy, surfaces and CLI
+sections). The plan names the capture, extract, accept and list routes and the
+session shape; the `consent` route, the response wrappers, `turnRange` and the
+extraction document are this client's decisions. The shape of each agent's
+session file is read from the formats as currently documented and may need
+adjusting against real files from newer agent versions.
+
+## Data loss prevention
+
+| Route | Request and response |
+|---|---|
+| `GET /api/admin/dlp/policy[?format=yaml]` | `{"policy": {"version", "spec": {"mode", "rules": []}}}`, or the YAML document as it is |
+| `PUT /api/admin/dlp/policy[?dryRun=true]` | the document as `application/yaml` or `application/json`; answers `{"version"}`, or with `dryRun` `{"diff": {"changes": [CHANGE]}, "impact": {"days", "wouldBlock", "wouldHold", "wouldMask", "wouldTokenize", "byRule": [{"rule", "count"}]}}`; `422` `{"error": "policy_invalid", "errors": [DIAG]}` (exit 40); `401 step_up_required` |
+| `GET /api/admin/dlp/policy/versions` | `{"versions": [{"version", "createdAt", "actor", "mode", "source"}]}` |
+| `POST /api/admin/dlp/test` | `{"text" \| "json", "service"?, "tool"?, "direction": "inbound\|outbound"}` answers `{"findings": [{"class", "detector", "confidence", "count", "masked"}], "decision": {"action", "rule"}}`; nothing is logged |
+| `GET /api/admin/dlp/findings?from=&class=&service=` | `{"findings": [{"id", "at", "class", "detector", "service", "tool", "outcome", "enforced", "count"}]}`; never a value |
+| `GET /api/admin/dlp/stats?from=&groupBy=` | `{"stats": [{"key", "count"}]}` |
+| `POST /api/dlp/findings/{id}/feedback` | `{"verdict": "false_positive\|true_positive", "scope": "value\|tool\|path"}` |
+| `POST /api/admin/dlp/hash` | `{"detector", "value"}` answers `{"key": "vk1_..."}`; the value is not stored |
+| `GET /api/admin/connectors/data-profiles`, `PUT .../{slug}/data-profile` | `{"profiles": [{"service", "category", "residency", "basis"}]}`; `{"residency", "basis"}` |
+
+Source: DLP and compliance packs plan (Part 1 APIs and CLI). The plan names the
+routes and commands; the wrappers, `dryRun`, the impact fields and the
+`direction` spellings are this client's decisions.
+
+## Compliance packs
+
+| Route | Request and response |
+|---|---|
+| `GET /api/compliance/packs?from=&to=` | `{"packs": [{"id", "name", "version", "coverage": {"covered", "partial", "gaps", "total"}}]}` |
+| `GET /api/compliance/packs/{pack}/controls?from=&to=` | `{"controls": [{"id", "title", "status": "covered\|partial\|gap\|manual", "sources", "records", "gapNote"?}]}` |
+| `POST /api/compliance/exports` | `{"pack", "from", "to"}` answers `202` `{"export_id", "job_id"}` |
+| `GET /api/compliance/exports`, `.../{id}`, `DELETE .../{id}` | `{"exports": [...]}`, `{"export": {...}}` |
+| `GET /api/compliance/exports/{id}/download` | `{"links": [{"volume", "url", "filename"}]}`: one short-lived address per volume, https or on the gateway; no hash |
+| `GET\|POST /api/compliance/schedules`, `DELETE .../{id}` | `{"schedules": [...]}`; `{"pack", "frequency": "weekly\|monthly\|quarterly", "rangeDays", "recipients"}` answers `{"schedule": {"id"}}` |
+| `POST /api/compliance/exports/{id}/shares` | `{"to", "expiresInDays"}` answers `{"share": {"url", "expiresAt"}}` |
+| `GET\|POST /api/compliance/incidents`, `GET .../{id}` | `{"incidents": [...]}`, `{"incident": {...}}`; create `{"title", "severity", "detectedAt", "description"}` answers `{"incident": {"id"}}` |
+| `GET\|POST /api/compliance/dsr`, `POST .../{id}/execute` | `{"requests": [...]}`; create `{"kind", "subject"}` answers `{"request": {"id"}}` |
+| `POST /api/compliance/access-reviews`, `GET .../{id}`, `POST .../{id}/apply` | `{"scope", "dueDays"}` answers `{"review": {"id"}}`; `{"review": {...}}` |
+| `GET /.well-known/zuano-evidence-keys` | `{"keys": [{"kid", "alg": "ed25519", "publicKey"}]}` |
+| `GET /.well-known/zuano-audit-keys` | `{"keys": [...]}`: the keys that sign the hourly audit checkpoints. `compliance verify` does not fetch them; it reads the audit keys from the bundle's signed key file, or from the `audit` list of a `--keys` file |
+
+A bundle (format 1) is one zip, or numbered volumes of a large one (the manifest
+is in the last). Its files: `manifest.json`, `manifest.sig`, `controls.csv`,
+`summary.pdf`, `README.txt`, `evidence/`, `customer-evidence/`,
+`audit/events.part-NNN.jsonl`, `audit/checkpoints.jsonl`,
+`audit/verification.json` and `keys/public-keys.json`
+(`{"audit": [key], "evidence": [key]}`). The manifest is `{"format": 1,
+"exportId", "pack": {"id", "version"}, "mapping", "org": {"id", "slug"},
+"range": {"from", "to"}, "auditRange": {"from", "to"}, "generatedAt",
+"generator", "requestedBy", "volumes", "files": [{"path", "sha256", "size",
+"volume"}], "coverage", "disclaimer", "evidenceKeyId"}` and does not list itself
+or its signature. `manifest.sig` is `{"purpose": "compliance-manifest", "kid",
+"alg": "ed25519", "signature"}` with the base64 Ed25519 signature over the
+canonical JSON (keys sorted by UTF-16 code unit, no spaces) of
+`{"purpose":"compliance-manifest","document":<manifest>}`. An audit row is one
+canonical JSON object per line with at least `id`, `orgId` and `ts`; its leaf is
+`SHA-256(0x00 || canonical JSON of the row without its null columns)`. A
+checkpoint line is `{"orgId", "hourStart", "rowCount", "firstId", "lastId",
+"root", "kid", "signature"}` (the root hex, one per UTC hour with rows) with the
+base64 Ed25519 signature over the canonical JSON of `{"purpose":
+"audit-checkpoint", "orgId", "hourStart", "rowCount", "firstId", "lastId",
+"root"}`. `audit/verification.json` (`{"hours", "verified", "unsigned",
+"failures", "ok"}`) is the gateway's own result and is compared with the one
+recomputed. `internal/evidence/evidencetest` writes a bundle of this shape with
+test keys; with `ZUANO_GATEWAY_BUNDLE` (the volume files, separated like a PATH)
+and `ZUANO_GATEWAY_EVIDENCE_KEYS` (the published key document) set, a test
+verifies a bundle the gateway built.
+
+Source: the gateway's `lib/compliance/export/{bundle,manifest,audit,verify,zip}.ts`
+and `docs/reference/compliance-bundle.md` on the integration branch.
+
+## Agent inventory and access reviews
+
+| Route | Request and response |
+|---|---|
+| `POST /api/agents/devices/report` | the device report, personal session only: `{"installId", "cliVersion", "os", "arch", "hostLabel", "agents": [{"id", "version"?, "gatewayMcp", "mcpServers": [{"name", "transport": "http\|stdio", "host"?, "command"?, "firewall"}]}]}`; never arguments, environment values or headers |
+| `GET /api/agents?kind=&status=&owner=&label=k=v&stale=true&exposure=&can=&risk=&mode=` | `{"agents": [{"id", "name", "kind", "owner", "status", "lastActivity", "exposure", "labels", "reviewDue"}]}` |
+| `GET /api/agents/{id}` | `{"agent": {...row, "credentials": [{"kind", "createdAt", "expiresAt"}], "device": {"hostLabel", "os"}, "access": [{"service", "risk", "mode", "source"}], "exposureFactors": [text]}}` |
+| `GET /api/agents/{id}/activity?from=&to=` | `{"activity": {"calls": [{"service", "count"}], "approvals", "refusals"}}` |
+| `POST /api/agents/{id}/suspend`, `/revoke` | `{"reason"}`; `POST .../resume` `{}`; `401 step_up_required` for resume and revoke |
+| `GET /api/agents/devices`, `GET /api/agents/shadow-mcp` | `{"devices": [{"hostLabel", "os", "cliVersion", "owner", "lastReportAt", "agents": [{"id", "gatewayMcp"}]}]}`, `{"servers": [{"name", "transport", "host"?, "command"?, "devices"}]}` |
+| `GET /api/access-reviews`, `GET /api/access-reviews/{id}`, `GET .../{id}/export?format=csv\|json` | `{"reviews": [{"id", "name", "status", "dueAt", "progress": {"decided", "total"}}]}`; `{"review", "items": [{"identityId", "name", "reviewer", "decision"}]}`; the export body as it is |
+| `GET /api/cli/whoami` | gains `"identityId"` and `"identityStatus"`; carries `"orgId"` (null when the credential has none), the organisation it acts in. `zuano whoami` prints it as `Org:`, and `recipes show` uses it for an organisation recipe when no `--org` is given |
+| login: `POST /api/cli/token`, `POST /api/cli/device/code` | the request gains `install_id` (32 hex characters, an identifier and not a credential) |
+
+A request from a suspended, revoked or expired identity answers `403` with
+`{"error": "identity_suspended" | "identity_revoked" | "identity_expired",
+"message"}`; zuano exits 33. A workflow run resumed under an identity that may
+no longer run it answers `403` `identity_refused`, which exits 33 as well. The
+check that cannot read an identity's status answers `503` `identity_check_failed`
+and is an ordinary failure (exit 1): retry it. The gateway's MCP entry written by `zuano sync`
+carries `X-Zuano-Install: <install id>` for the agents whose config takes
+headers.
+
+Source: agent inventory and policy as code plan (identity model, device report,
+surfaces). The plan names the routes and commands; the response wrappers, the
 `whoami` fields and the `host`/`command` split of the device report are this
 client's decisions.
 
@@ -495,6 +820,7 @@ client's decisions.
 | `POST /api/v1/policy/releases` | `{"files", "expectedParentId"?}` answers `200` `{"changed", "release": {"id", "seq", "source", ...}, "classification", "changes"}`; `202` `{"pendingApplyId", "url", "classification", "expiresAt"}` when an approval is required; `409` `policy_conflict` (exit 41) or `policy_managed_in_git` (exit 42) |
 | `GET /api/v1/policy/pending/{id}` | `{"id", "status": "pending\|approved\|applied\|denied\|expired\|superseded", "releaseId", "url", ...}`; `410` `policy_pending_expired` |
 | `GET /api/v1/policy/status` | `{"management": "dashboard\|git", "activeRelease": {"id", "seq", "source", "createdAt"}\|null, "repo": {"repo", "branch", ...}\|null, "breakGlass": {"until", "by", "reason"}\|null, "drift": {"live", "repo", "integrity"}, "pendingApplies"}` |
+| `GET /api/v1/policy/releases/{id}/diff?against=<release id>\|live` | `{"changes": [{"path", "kind", "before"?, "after"?, "file"?, "line"?}]}` |
 | `GET /api/v1/policy/releases?limit=&cursor=`, `GET .../{id}` | `{"items": [{"id", "seq", "source", "createdAt", "active", "actorRef", "reason"}], "nextCursor"?}`, `{"release": {..., "changedSections", "skippedUpstreams", "rolledBackTo"}}` |
 | `POST /api/v1/policy/releases/{id}/rollback` | `{}` answers `{"changed", "release": {"id", ...}, "classification", "changes", "skippedUpstreams"}`; `401 step_up_required` |
 | `POST /api/v1/policy/freeze` | `{}`; `{"changed", "release"}`; `401 step_up_required` |

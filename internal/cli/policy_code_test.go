@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"github.com/spf13/cobra"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -549,5 +550,47 @@ func TestPolicyValidate_EveryDiagnosticCodeEndsWithThePolicyStatus(t *testing.T)
 		if exitCodeOf(err) != 40 || !strings.Contains(out, "policy.yaml:2: problem") {
 			t.Errorf("%s: exit %d, %q, %v", code, exitCodeOf(err), out, err)
 		}
+	}
+}
+
+func TestPolicyDiffAndReleaseDiffReadTheGatewaysChanges(t *testing.T) {
+	policyGateway(t, routeMap{
+		"GET /api/v1/policy/status":              jsonReply(200, `{"management":"dashboard","activeRelease":{"id":"rel_5","seq":5,"source":"api","createdAt":"2026-10-01"},"drift":{}}`),
+		"GET /api/v1/policy/releases/rel_5/diff": jsonReply(200, `{"changes":[{"path":"risk.matrix.stripe","kind":"tightening","file":"policy.yaml","line":4,"before":{"write":"off"},"after":{"write":"approval"}},{"path":"groups.new","kind":"neutral","after":{}}]}`),
+		"GET /api/v1/policy/releases/rel_6/diff": jsonReply(200, `{"changes":[]}`),
+	})
+	out, err := runCommand(t, PolicyCmd(), "diff", "--live")
+	if err != nil || !strings.Contains(out, "~ risk.matrix.stripe  policy.yaml:4") || !strings.Contains(out, "+ groups.new") {
+		t.Errorf("diff --live: %q %v", out, err)
+	}
+	if out, err := runCommand(t, PolicyCmd(), "releases", "diff", "rel_6", "rel_5"); err != nil || !strings.Contains(out, "No differences.") {
+		t.Errorf("releases diff: %q %v", out, err)
+	}
+	if out, err := runCommand(t, PolicyCmd(), "releases", "diff", "rel_5", "live", "--json"); err != nil || !strings.Contains(out, `"changes"`) {
+		t.Errorf("releases diff --json: %q %v", out, err)
+	}
+	if _, err := runCommand(t, PolicyCmd(), "diff"); err == nil {
+		t.Error("diff without --live")
+	}
+}
+
+func TestCommandsWhoseRouteTheGatewayLacksSaySoInsteadOfA404(t *testing.T) {
+	for name, tc := range map[string]struct {
+		args []string
+		cmd  func() *cobra.Command
+		want string
+	}{
+		"audit verify":         {[]string{"verify"}, AuditCmd, "does not support verifying the audit log yet"},
+		"policy explain":       {[]string{"explain", "stripe", "create_refund"}, PolicyCmd, "does not support explaining a call against the risk policy yet"},
+		"policy releases diff": {[]string{"releases", "diff", "rel_2", "rel_1"}, PolicyCmd, "does not support comparing policy releases yet"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ps := policyGateway(t, routeMap{})
+			ps.lenient = true
+			_, err := runCommand(t, tc.cmd(), tc.args...)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "404") || exitCodeOf(err) != 1 {
+				t.Errorf("exit %d, err = %v", exitCodeOf(err), err)
+			}
+		})
 	}
 }

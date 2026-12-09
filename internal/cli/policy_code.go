@@ -135,8 +135,8 @@ exit status
   41  the live policy changed since the plan: plan again
   42  the policy is managed in Git; change it by pull request`,
 	}
-	cmd.AddCommand(policyInitCmd(), policyFmtCmd(), policyValidateCmd(), policyExportCmd(), policyPlanCmd(), policyApplyCmd(),
-		policyStatusCmd(), policyReleasesCmd(), policyRollbackCmd(), policyFreezeCmd())
+	cmd.AddCommand(policyExplainCmd(), policyInitCmd(), policyFmtCmd(), policyValidateCmd(), policyExportCmd(), policyPlanCmd(), policyApplyCmd(),
+		policyStatusCmd(), policyDiffCmd(), policyReleasesCmd(), policyRollbackCmd(), policyFreezeCmd())
 	return cmd
 }
 
@@ -759,6 +759,77 @@ func reasonSuffix(reason string) string {
 	return ": " + textsafe.Clean(reason)
 }
 
+// fetchReleaseDiff reads how release id differs from against (another release
+// or "live"), as the gateway lists it.
+func fetchReleaseDiff(cmd *cobra.Command, c *client.Client, id, against string) ([]policyfile.Change, []byte, error) {
+	var doc struct {
+		Changes []struct {
+			Path   string          `json:"path"`
+			Kind   string          `json:"kind"`
+			File   string          `json:"file"`
+			Line   int             `json:"line"`
+			Before json.RawMessage `json:"before"`
+			After  json.RawMessage `json:"after"`
+		} `json:"changes"`
+	}
+	raw, err := gatewayJSON(cmd.Context(), c, http.MethodGet, "/api/v1/policy/releases/"+url.PathEscape(id)+"/diff?against="+url.QueryEscape(against), nil, &doc)
+	if err != nil {
+		return nil, nil, unsupportedYet(policyRouteError(err), "comparing policy releases")
+	}
+	var changes []policyfile.Change
+	absent := func(r json.RawMessage) bool { return len(r) == 0 || string(r) == "null" }
+	for _, c := range doc.Changes {
+		op := "changed"
+		switch {
+		case absent(c.Before) && !absent(c.After):
+			op = "added"
+		case !absent(c.Before) && absent(c.After):
+			op = "removed"
+		}
+		changes = append(changes, policyfile.Change{Op: op, Kind: c.Kind, Path: c.Path, File: c.File, Line: c.Line})
+	}
+	return changes, raw, nil
+}
+
+func policyDiffCmd() *cobra.Command {
+	var f approvalFlags
+	var live bool
+	cmd := &cobra.Command{
+		Use:   "diff --live",
+		Short: "Show how the live policy differs from the active release",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if !live {
+				return errors.New("--live is required; to compare two releases use `" + brand.Cmd("policy releases diff <a> <b>") + "`")
+			}
+			c, err := policyClient(cmd.Context(), f.gatewayURL)
+			if err != nil {
+				return err
+			}
+			var s policyStatus
+			if _, err := gatewayJSON(cmd.Context(), c, http.MethodGet, "/api/v1/policy/status", nil, &s); err != nil {
+				return policyRouteError(err)
+			}
+			if s.ActiveRelease == nil {
+				return errors.New("there is no active release to compare with")
+			}
+			changes, raw, err := fetchReleaseDiff(cmd, c, s.ActiveRelease.ID, "live")
+			if err != nil {
+				return err
+			}
+			if f.jsonOut {
+				printRaw(cmd.OutOrStdout(), raw)
+				return nil
+			}
+			printChanges(cmd.OutOrStdout(), changes)
+			return nil
+		},
+	}
+	f.bind(cmd, "Print the response body unchanged")
+	cmd.Flags().BoolVar(&live, "live", false, "Compare the live policy with the active release")
+	return cmd
+}
+
 func printChanges(out io.Writer, changes []policyfile.Change) {
 	if len(changes) == 0 {
 		fmt.Fprintln(out, "No differences.")
@@ -847,7 +918,7 @@ func policyReleasesCmd() *cobra.Command {
 		}
 		return nil
 	}
-	cmd := &cobra.Command{Use: "releases", Short: "List and show policy releases", Args: cobra.NoArgs, RunE: list}
+	cmd := &cobra.Command{Use: "releases", Short: "List, show and compare policy releases", Args: cobra.NoArgs, RunE: list}
 	listCmd := &cobra.Command{Use: "list", Short: "List releases, newest first", Args: cobra.NoArgs, RunE: list}
 	show := &cobra.Command{
 		Use:   "show <id>",
@@ -885,7 +956,28 @@ func policyReleasesCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.AddCommand(listCmd, show)
+	diff := &cobra.Command{
+		Use:   "diff <a> <b>",
+		Short: "Show what changed from release b to release a",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := policyClient(cmd.Context(), f.gatewayURL)
+			if err != nil {
+				return err
+			}
+			changes, raw, err := fetchReleaseDiff(cmd, c, args[0], args[1])
+			if err != nil {
+				return err
+			}
+			if f.jsonOut {
+				printRaw(cmd.OutOrStdout(), raw)
+				return nil
+			}
+			printChanges(cmd.OutOrStdout(), changes)
+			return nil
+		},
+	}
+	cmd.AddCommand(listCmd, show, diff)
 	f.bind(cmd, "Print the response body unchanged")
 	cmd.PersistentFlags().AddFlagSet(cmd.Flags())
 	cmd.Flags().IntVar(&limit, "limit", 0, "Most releases to list (1 to 200)")

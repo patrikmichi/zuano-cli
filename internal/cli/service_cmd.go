@@ -99,6 +99,8 @@ type mcpRPCError struct {
 	Code    int             `json:"code"`
 	Message string          `json:"message"`
 	Data    json.RawMessage `json:"data,omitempty"`
+	// Reason is the gateway's refusal code when it sits on the error itself.
+	Reason string `json:"reason,omitempty"`
 }
 
 type mcpToolResult struct {

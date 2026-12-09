@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -15,6 +17,7 @@ import (
 	"github.com/patrikmichi/zuano-cli/internal/brand"
 	"github.com/patrikmichi/zuano-cli/internal/client"
 	"github.com/patrikmichi/zuano-cli/internal/keychain"
+	"github.com/patrikmichi/zuano-cli/internal/textsafe"
 )
 
 const pendingApprovalStatus = "pending_approval"
@@ -29,6 +32,8 @@ type pendingApproval struct {
 	Risk       string `json:"risk"`
 	ArgsDigest string `json:"args_digest"`
 	ExpiresAt  string `json:"expires_at"`
+	// ApprovalURL is the page where a person decides it, when the gateway sent one.
+	ApprovalURL string `json:"approval_url"`
 	// HeldSeconds is how long the gateway kept the request open for a
 	// decision before answering with this pending result.
 	HeldSeconds int `json:"held_seconds"`
@@ -129,6 +134,22 @@ func callOptsFor(cmd *cobra.Command, wait string) (callOpts, error) {
 	return callOpts{wait: true, waitFor: d}, nil
 }
 
+// approvalLink is the page where the held call is decided: the one the gateway
+// named if it is on the gateway's own origin, otherwise the gateway's approval
+// page for the id.
+func approvalLink(c *client.Client, p *pendingApproval) string {
+	if u, err := url.Parse(p.ApprovalURL); err == nil && p.ApprovalURL != "" {
+		if u.IsAbs() {
+			if base, berr := url.Parse(c.GatewayURL); berr == nil && u.Scheme == base.Scheme && u.Host == base.Host && u.User == nil {
+				return textsafe.Clean(u.String())
+			}
+		} else if link, err := gatewayLink(c.GatewayURL, p.ApprovalURL); err == nil {
+			return textsafe.Clean(link)
+		}
+	}
+	return textsafe.Clean(strings.TrimRight(c.GatewayURL, "/") + "/approvals/" + url.PathEscape(p.ApprovalID))
+}
+
 // handlePending reports a held call and exits with the code for "still
 // pending", or with --wait collects the result like `zuano approvals wait`.
 func handlePending(parent context.Context, c *client.Client, p *pendingApproval, jsonOut bool, o callOpts, out io.Writer) error {
@@ -142,14 +163,15 @@ func handlePending(parent context.Context, c *client.Client, p *pendingApproval,
 			if p.HeldSeconds > 0 {
 				fmt.Fprintf(out, "  waited:   %ds for a decision before answering\n", p.HeldSeconds)
 			}
-			fmt.Fprintf(out, "Decide it with `%s` (opens the approval page), then collect the result with `%s`, or repeat the call with --wait.\n", brand.Cmd("approvals approve "+p.ApprovalID), brand.Cmd("approvals wait "+p.ApprovalID))
+			fmt.Fprintf(out, "Approve it at %s\n", approvalLink(c, p))
+			fmt.Fprintf(out, "or decide it with `%s`, then collect the result with `%s`, or repeat the call with --wait.\n", brand.Cmd("approvals approve "+p.ApprovalID), brand.Cmd("approvals wait "+p.ApprovalID))
 		}
 		return &ExitError{Code: exitPending}
 	}
 	// The time the gateway already held the request counts against --wait.
 	remaining := max(o.waitFor-time.Duration(p.HeldSeconds)*time.Second, 0)
 	if !jsonOut {
-		fmt.Fprintf(os.Stderr, "Approval %s required (%s, expires %s). Waiting up to %s for a decision...\n", p.ApprovalID, p.Risk, p.ExpiresAt, remaining)
+		fmt.Fprintf(os.Stderr, "Approval %s required (%s, expires %s). Approve it at %s\nWaiting up to %s for a decision...\n", p.ApprovalID, p.Risk, p.ExpiresAt, approvalLink(c, p), remaining)
 	}
 	return waitForApproval(parent, c, p.ApprovalID, remaining, out, jsonOut)
 }

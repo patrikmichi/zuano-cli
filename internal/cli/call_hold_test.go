@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"github.com/patrikmichi/zuano-cli/internal/client"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -30,7 +31,8 @@ type holdGateway struct {
 func newHoldGateway(t *testing.T, callReply string) *holdGateway {
 	t.Helper()
 	g := &holdGateway{awaitOut: `{"status":"approved","approval_id":"apr_1","executed":true,"result":{"content":[{"type":"text","text":"refund done"}]}}`}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		raw, _ := io.ReadAll(r.Body)
@@ -44,7 +46,7 @@ func newHoldGateway(t *testing.T, callReply string) *holdGateway {
 			case "tools/call":
 				g.toolN++
 				g.prefer = append(g.prefer, r.Header.Get("Prefer"))
-				_, _ = io.WriteString(w, callReply)
+				_, _ = io.WriteString(w, strings.ReplaceAll(callReply, "{{gateway}}", srv.URL))
 			case "initialize":
 				if r.Header.Get("Prefer") != "" {
 					t.Errorf("initialize carries Prefer: %q", r.Header.Get("Prefer"))
@@ -131,5 +133,42 @@ func TestCallHold_ThePendingResultKeepsTheExitCodesWithoutHeldSeconds(t *testing
 	g.awaitOut = `{"status":"denied","approval_id":"apr_1","approver":"boss@example.com"}`
 	if _, err := runCommand(t, CallCmd(), "stripe", "create_refund", "--wait=30"); exitCodeOf(err) != exitDenied {
 		t.Errorf("denied while waiting: exit %d", exitCodeOf(err))
+	}
+}
+
+func TestCallHold_ARequiredApprovalGivesTheLinkTheCommandsTheExitAndTheBodyUnderJSON(t *testing.T) {
+	// The gateway's pending result names the approval page on its own origin; a REST answer names none.
+	withLink := `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{}"}],"structuredContent":{"status":"pending_approval","approval_id":"apr_1","service":"stripe","tool":"create_refund","risk":"destructive","args_digest":"d","expires_at":"2026-10-22T12:15:00.000Z","notified":["inbox"],"approval_url":"{{gateway}}/approvals/apr_1"},"isError":false}}`
+	for name, reply := range map[string]string{"with the gateway's link": withLink, "without a link": mcpHeldNoHeld} {
+		g := newHoldGateway(t, reply)
+		out, err := runCommand(t, CallCmd(), "stripe", "create_refund")
+		if exitCodeOf(err) != exitPending {
+			t.Fatalf("%s: exit %d, %v", name, exitCodeOf(err), err)
+		}
+		for _, want := range []string{"Approval required", "apr_1", "destructive", "Approve it at ", "/approvals/apr_1", "zuano approvals wait apr_1", "--wait"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: output lacks %q:\n%s", name, want, out)
+			}
+		}
+		out, err = runCommand(t, CallCmd(), "stripe", "create_refund", "--json")
+		if exitCodeOf(err) != exitPending || !strings.Contains(out, `"approval_id":"apr_1"`) || strings.Contains(out, "Approval required") {
+			t.Errorf("%s --json: exit %d, %q", name, exitCodeOf(err), out)
+		}
+		_ = g
+	}
+}
+
+func TestApprovalLinkStaysOnTheGatewaysOrigin(t *testing.T) {
+	c := &client.Client{GatewayURL: "https://gw.example.com"}
+	for url, want := range map[string]string{
+		"https://gw.example.com/approvals/a1": "https://gw.example.com/approvals/a1",
+		"/approvals/a1":                       "https://gw.example.com/approvals/a1",
+		"https://evil.example/approvals/a1":   "https://gw.example.com/approvals/a1",
+		"//evil.example/x":                    "https://gw.example.com/approvals/a1",
+		"":                                    "https://gw.example.com/approvals/a1",
+	} {
+		if got := approvalLink(c, &pendingApproval{ApprovalID: "a1", ApprovalURL: url}); got != want {
+			t.Errorf("%q -> %q, want %q", url, got, want)
+		}
 	}
 }

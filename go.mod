@@ -2,9 +2,9 @@ module github.com/patrikmichi/zuano-cli
 
 // Compiler support policy: track the latest two upstream Go major
 // releases (https://go.dev/doc/devel/release#policy). Bump the `go` line
-// within one release cycle of a new major Go release, and keep `toolchain`
-// pinned to that major's latest patch release so CI always builds with a
-// current, security-patched compiler. ci.yml/release.yml both resolve their
+// within one release cycle of a new major Go release, and keep it on that
+// major's latest patch release so CI always builds with a current,
+// security-patched compiler. ci.yml/release.yml both resolve their
 // Go version from this file (go-version-file) so they can't drift apart.
 go 1.27.4
 

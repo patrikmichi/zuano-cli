@@ -56,6 +56,9 @@ var blockedRanges = mustPrefixes(
 	"169.254.0.0/16", "fe80::/10", "fd00:ec2::254/128", "100.100.100.200/32", "192.0.0.192/32", "0.0.0.0/8", "::/128",
 )
 
+// sharedAddressSpace is the carrier-grade NAT range, which IsPrivate omits.
+var sharedAddressSpace = netip.MustParsePrefix("100.64.0.0/10")
+
 func mustPrefixes(cidrs ...string) []netip.Prefix {
 	out := make([]netip.Prefix, len(cidrs))
 	for i, c := range cidrs {
@@ -93,6 +96,29 @@ func (x *HTTPExecutor) Close() {
 	defer x.mu.Unlock()
 	for _, t := range x.transports {
 		t.CloseIdleConnections()
+	}
+}
+
+// fileStoreClient is the client for addresses the gateway names, such as a
+// presigned upload or download. It dials through the same pinned, checked
+// dialer as the targets, but only public addresses pass (loopback too when
+// allowLoopback is set) and a redirect is never followed, so the gateway
+// cannot steer it to a host nobody checked. The timeout bounds a whole
+// transfer.
+func (x *HTTPExecutor) fileStoreClient(allowLoopback bool, timeout time.Duration) *http.Client {
+	t := Target{Name: "file store", AllowLoopback: allowLoopback, publicOnly: true}
+	dial := x.dialer()
+	return &http.Client{
+		Timeout: timeout,
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				return dial(context.WithValue(ctx, targetKey{}, t), network, addr)
+			},
+			TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
+			TLSHandshakeTimeout: 10 * time.Second,
+			DisableCompression:  true,
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }
 
@@ -195,6 +221,9 @@ func ipBlocked(ip netip.Addr, t Target) (bool, error) {
 	}
 	if ip.IsLoopback() && !t.AllowLoopback {
 		return true, fmt.Errorf("%s is a loopback address; set allow_loopback to reach it", ip)
+	}
+	if t.publicOnly && (ip.IsPrivate() || ip.IsMulticast() || sharedAddressSpace.Contains(ip)) {
+		return true, fmt.Errorf("%s is not a public address; a file store is never inside the network", ip)
 	}
 	for _, p := range blockedRanges {
 		if p.Contains(ip) && !listed {

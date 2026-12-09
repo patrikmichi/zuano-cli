@@ -607,6 +607,10 @@ func (c *countReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// maxFileRefBytes bounds what one file reference may stage on local disk; the
+// size is the gateway's claim and sizes the temporary file.
+const maxFileRefBytes = 1 << 30
+
 // fetchFileRef downloads the file the gateway pointed at into a temporary file
 // and checks its size and SHA-256 before anything is sent upstream.
 func (ex *exchange) fetchFileRef(refs []FileRef) (*os.File, *ExecError) {
@@ -614,6 +618,9 @@ func (ex *exchange) fetchFileRef(refs []FileRef) (*os.File, *ExecError) {
 		return nil, &ExecError{Code: "file_ref_unsupported", Msg: "only a single file as the request body is supported"}
 	}
 	ref := refs[0]
+	if ref.Size < 0 || ref.Size > maxFileRefBytes {
+		return nil, &ExecError{Code: "file_fetch_failed", Msg: "the file is larger than this connector accepts"}
+	}
 	u, err := url.Parse(ref.URL)
 	if err != nil || !secureURL(u) {
 		return nil, &ExecError{Code: "file_fetch_failed", Msg: "the file address is not https"}

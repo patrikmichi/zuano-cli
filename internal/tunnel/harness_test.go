@@ -315,7 +315,7 @@ func newRig(t *testing.T, targets string, mod func(*AgentOptions)) *agentRig {
 	}
 	r.cfgPth = filepath.Join(r.dir, "config.yaml")
 	writeFile(t, r.cfgPth, "version: 1\nnetwork: net_1\nname: test-agent\nstate_dir: "+state+"\nshutdown_grace: 1s\nlog: { upload: errors }\ntargets:\n"+targets)
-	opts := AgentOptions{ConfigPath: r.cfgPth, StateDir: state, Stdout: r.out, Backoff: func(int) time.Duration { return 30 * time.Millisecond }, ReloadPoll: 50 * time.Millisecond, StatusEvery: 200 * time.Millisecond, HTTP: &http.Client{Timeout: 5 * time.Second, Transport: loopbackOnly{}}}
+	opts := AgentOptions{ConfigPath: r.cfgPth, StateDir: state, Stdout: r.out, Backoff: func(int) time.Duration { return 30 * time.Millisecond }, ReloadPoll: 50 * time.Millisecond, AllowLoopbackFileStore: true, StatusEvery: 200 * time.Millisecond, HTTP: &http.Client{Timeout: 5 * time.Second, Transport: loopbackOnly{}}}
 	if mod != nil {
 		mod(&opts)
 	}

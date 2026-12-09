@@ -110,6 +110,10 @@ type Target struct {
 	AllowLoopback bool     `yaml:"allow_loopback"`
 	AllowInsecure bool     `yaml:"allow_insecure"`
 
+	// publicOnly limits the dialer to public addresses; set only for the file
+	// store, never read from the config file.
+	publicOnly bool
+
 	TLS struct {
 		CAFile             string `yaml:"ca_file"`
 		ServerName         string `yaml:"server_name"`

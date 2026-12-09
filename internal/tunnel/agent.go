@@ -66,6 +66,9 @@ type AgentOptions struct {
 	Executable string
 	// UpdateKeys override the compiled-in manifest keys.
 	UpdateKeys []ed25519.PublicKey
+	// AllowLoopbackFileStore lets file transfers reach a loopback address, for a
+	// gateway run on the same machine.
+	AllowLoopbackFileStore bool
 	// ReloadPoll is how often the config file is checked for changes.
 	ReloadPoll time.Duration
 	// StatusEvery is the STATUS interval.
@@ -83,6 +86,7 @@ type Agent struct {
 	guard  *Guard
 
 	httpx   *HTTPExecutor
+	files   *http.Client
 	supMu   sync.Mutex
 	stdio   map[string]*StdioSupervisor
 	metrics *Metrics
@@ -153,6 +157,7 @@ func NewAgent(o AgentOptions) (*Agent, error) {
 		stdio: map[string]*StdioSupervisor{}, metrics: newMetrics(), started: o.Now(),
 		reloadCh: make(chan struct{}, 1), statusNow: make(chan struct{}, 1), rotateNow: make(chan struct{}, 1), restartCh: make(chan struct{}, 1),
 	}
+	a.files = a.httpx.fileStoreClient(o.AllowLoopbackFileStore, o.HTTP.Timeout)
 	a.guard.SetStart(a.started)
 	a.cfgPtr.Store(cfg)
 	a.noteConfigFile()
@@ -214,7 +219,9 @@ func (a *Agent) supervisor(t Target) *StdioSupervisor {
 	return s
 }
 
-func (a *Agent) spillClient() *http.Client { return a.opts.HTTP }
+// spillClient is the client for the file store the gateway names; it never
+// reuses the gateway client, whose dialer applies no address checks.
+func (a *Agent) spillClient() *http.Client { return a.files }
 
 // Pause refuses every exchange while the agent stays connected.
 func (a *Agent) Pause() { a.paused.Store(true); a.requestStatus() }
@@ -617,6 +624,7 @@ func (a *Agent) Status() Status {
 // Close stops the targets' processes and closes the log.
 func (a *Agent) Close() {
 	a.httpx.Close()
+	a.files.CloseIdleConnections()
 	a.supMu.Lock()
 	for _, s := range a.stdio {
 		s.Close()

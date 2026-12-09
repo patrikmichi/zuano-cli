@@ -118,6 +118,16 @@ func TestEnrollWritesTheIdentityAndRefusesASecondTime(t *testing.T) {
 	if code, _, _ := runCmd(t, "enroll", "--config", cfg, "--state-dir", filepath.Join(dir, "other")); code != 2 {
 		t.Errorf("no token: %d", code)
 	}
+	old := enrollInput
+	t.Cleanup(func() { enrollInput = old })
+	enrollInput = strings.NewReader(testToken + "\n")
+	if code, out, errOut := runCmd(t, "enroll", "--token", "-", "--url", app.URL, "--config", filepath.Join(dir, "c2.yaml"), "--state-dir", filepath.Join(dir, "stdin")); code != 0 || !strings.Contains(out, "Enrolled as") {
+		t.Errorf("token from standard input: %d %q %q", code, out, errOut)
+	}
+	enrollInput = strings.NewReader("")
+	if code, _, _ := runCmd(t, "enroll", "--token", "-", "--url", app.URL, "--state-dir", filepath.Join(dir, "empty")); code != 2 {
+		t.Errorf("empty standard input: %d", code)
+	}
 	t.Setenv("ZUANO_CONNECTOR_ENROLL_TOKEN", "bad")
 	if code, _, errOut := runCmd(t, "enroll", "--url", app.URL, "--state-dir", filepath.Join(dir, "third")); code != 1 || !strings.Contains(errOut, "nxt_") {
 		t.Errorf("bad token from the environment: %d %q", code, errOut)

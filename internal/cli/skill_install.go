@@ -192,8 +192,17 @@ func doSkillInstall(cmd *cobra.Command, arg string, opts skillInstallOpts, rep *
 // id — catalog ids/slugs (res_abc123, pr-triage) never contain a path
 // separator, so this never produces a false "not found" for a genuine
 // catalog id.
+// isBareName reports whether arg could be a catalog id: no separator and no
+// leading dot or tilde that marks it as a path.
+func isBareName(arg string) bool {
+	return !strings.ContainsAny(arg, `/\`) && !strings.HasPrefix(arg, ".") && !strings.HasPrefix(arg, "~")
+}
+
 func classifyInstallSource(arg string) (isLocal bool, err error) {
 	if _, statErr := os.Stat(arg); statErr == nil {
+		if isBareName(arg) {
+			return false, fmt.Errorf("%q is both a catalog id and a path here: write ./%s for the local copy, or run from another directory to install the catalog skill", arg, arg)
+		}
 		return true, nil
 	}
 	if strings.ContainsRune(arg, '/') || (filepath.Separator != '/' && strings.ContainsRune(arg, filepath.Separator)) {

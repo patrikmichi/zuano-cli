@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -39,15 +41,26 @@ func fail(stderr io.Writer, err error) int {
 	return exitFor(err)
 }
 
+// enrollInput is where `enroll --token -` reads the token from; tests replace it.
+var enrollInput io.Reader = os.Stdin
+
 func cmdEnroll(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	var c common
 	fs := flag.NewFlagSet("enroll", flag.ContinueOnError)
 	c.bind(fs)
-	token := fs.String("token", os.Getenv("ZUANO_CONNECTOR_ENROLL_TOKEN"), "enrollment token (nxt_...); or ZUANO_CONNECTOR_ENROLL_TOKEN")
+	token := fs.String("token", os.Getenv("ZUANO_CONNECTOR_ENROLL_TOKEN"), "enrollment token (nxt_...), or - to read it from standard input; or ZUANO_CONNECTOR_ENROLL_TOKEN. A token given as an argument is visible in the process list")
 	appURL := fs.String("url", firstEnv("ZUANO_CONNECTOR_URL", "ZUANO_URL"), "address of the gateway; or ZUANO_CONNECTOR_URL")
 	name := fs.String("name", "", "label shown in the dashboard (default: the host name)")
 	if ok, code := parse(fs, args, stderr); !ok {
 		return code
+	}
+	if *token == "-" {
+		line, err := bufio.NewReader(io.LimitReader(enrollInput, 4096)).ReadString('\n')
+		if err != nil && line == "" {
+			fmt.Fprintln(stderr, "enroll could not read the token from standard input")
+			return exitConfig
+		}
+		*token = strings.TrimSpace(line)
 	}
 	if *token == "" || *appURL == "" {
 		fmt.Fprintln(stderr, "enroll needs --token and --url")

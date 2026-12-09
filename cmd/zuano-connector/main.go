@@ -41,7 +41,7 @@ func main() {
 const usage = `Usage: ` + tunnel.BinaryName + ` <command> [flags]
 
 Commands:
-  enroll   --token nxt_... --url https://app.example   enroll this agent in a network
+  enroll   --token nxt_... (or -) --url https://app.example   enroll this agent in a network
   run      [--health-addr 127.0.0.1:9464]               connect to the broker and serve requests
   status   [--json]                                      show the running agent's state
   check    [--print] [--hints]                           validate the config offline

@@ -25,7 +25,8 @@ provenance are all signed.
 ## First start
 
 ```
-sudo zuano-connector enroll --token nxt_... --url https://<gateway> --config /etc/zuano-connector/config.yaml
+sudo ZUANO_CONNECTOR_ENROLL_TOKEN=nxt_... zuano-connector enroll --url https://<gateway> --config /etc/zuano-connector/config.yaml
+# or, without the token in the environment: echo nxt_... | sudo zuano-connector enroll --token - --url ...
 # edit /etc/zuano-connector/config.yaml: list the targets
 zuano-connector check
 sudo systemctl enable --now zuano-connector
@@ -41,7 +42,7 @@ agent connects but receives nothing until an administrator approves it
 
 | Command | |
 |---|---|
-| `zuano-connector enroll --token --url [--name] [--config] [--state-dir]` | enroll; the token and address may come from `ZUANO_CONNECTOR_ENROLL_TOKEN` and `ZUANO_CONNECTOR_URL` |
+| `zuano-connector enroll --token --url [--name] [--config] [--state-dir]` | enroll; the token and address may come from `ZUANO_CONNECTOR_ENROLL_TOKEN` and `ZUANO_CONNECTOR_URL`, and `--token -` reads the token from standard input, so it stays out of the process list |
 | `zuano-connector run [--health-addr] [--config] [--state-dir]` | connect and serve; a container with a token in its environment enrolls itself on first start |
 | `zuano-connector status [--json]` | state, agent, network, allowlist hash, in-flight count, last error, key age |
 | `zuano-connector check [--print] [--hints]` | validate the config offline: schema, DNS, address rules, TLS handshakes, commands, secret references. `--print` shows the config with literal secrets hidden; `--hints` is the only part that contacts the gateway |

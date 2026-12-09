@@ -157,3 +157,24 @@ func TestSyncInstallsPersonalSkillsAndReportsTheirRemoval(t *testing.T) {
 		t.Errorf("preview:\n%s", out.String())
 	}
 }
+
+func TestClassifyInstallSourceDoesNotLetALocalDirectoryShadowACatalogID(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "pr-triage"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := os.Getwd()
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(old) })
+	if _, err := classifyInstallSource("pr-triage"); err == nil || !strings.Contains(err.Error(), "./pr-triage") {
+		t.Errorf("bare name: %v", err)
+	}
+	if local, err := classifyInstallSource("./pr-triage"); err != nil || !local {
+		t.Errorf("explicit path: %v %v", local, err)
+	}
+	if local, err := classifyInstallSource("other-id"); err != nil || local {
+		t.Errorf("catalog id: %v %v", local, err)
+	}
+}

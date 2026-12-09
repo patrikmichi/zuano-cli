@@ -453,6 +453,27 @@ func TestBuildBundle_SizeCap_WithinLimit(t *testing.T) {
 	}
 }
 
+func TestBuildBundle_LeavesRepositoryMetadataOut(t *testing.T) {
+	dir := t.TempDir()
+	writeSkillFile(t, dir, "SKILL.md")
+	if err := os.MkdirAll(filepath.Join(dir, ".git", "objects"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".git", "config"), []byte("[remote \"origin\"]\n\turl = https://user:token@example.com/r.git\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, _, files, err := buildBundle(dir)
+	if err != nil {
+		t.Fatalf("buildBundle: %v", err)
+	}
+	for _, f := range files {
+		if strings.HasPrefix(f, ".git") {
+			t.Errorf("the bundle holds %s", f)
+		}
+	}
+}
+
 // TestRunPublish_Error_409 verifies a 409 response returns a clear message + non-zero exit.
 func TestRunPublish_Error_409(t *testing.T) {
 	body := publishErrorBody{}

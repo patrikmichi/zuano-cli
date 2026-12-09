@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -184,6 +185,11 @@ func renderContentBlocks(blocks []json.RawMessage) string {
 	return strings.Join(parts, "\n")
 }
 
+// validServiceID is what a service name may contain: it becomes a path
+// segment (after the one firewall prefix), so a separator or dot segment
+// would address another route.
+var validServiceID = regexp.MustCompile(`^(fw/)?[A-Za-z0-9][A-Za-z0-9_-]*$`)
+
 // callTool is the shared execution path for both `zuano <service> <tool> [--arg key=value...]` (dynamic sub-commands, see buildToolCmd) and `zuano call <service> <tool> [--arg key=value...]` (CallCmd, call.go).
 func callTool(c *client.Client, service, tool string, rawArgs []string, jsonOut bool) error {
 	return callToolWithContext(context.Background(), c, service, tool, rawArgs, jsonOut, os.Stdout)
@@ -288,6 +294,9 @@ func sendToolCall(parent context.Context, c *client.Client, service, tool string
 		return nil, fmt.Errorf("marshal request body: %w", err)
 	}
 
+	if !validServiceID.MatchString(service) {
+		return nil, fmt.Errorf("%q is not a service name", service)
+	}
 	path := "/api/" + service + "/mcp"
 	var extra http.Header
 	if waiting {

@@ -84,6 +84,15 @@ func brokerConnectURL(a *Agent) (string, error) {
 	if err != nil || u.Host == "" {
 		return "", fmt.Errorf("the broker address %q is not valid", base)
 	}
+	switch u.Scheme {
+	case "https", "wss":
+	case "http", "ws":
+		if !isLoopbackURL(u) {
+			return "", fmt.Errorf("the broker address %q must be https:// (plain http is only for the local machine)", base)
+		}
+	default:
+		return "", fmt.Errorf("the broker address %q must be https://", base)
+	}
 	return u.String() + "/v1/agent/connect", nil
 }
 

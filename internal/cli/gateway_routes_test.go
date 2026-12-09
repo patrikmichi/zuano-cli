@@ -103,3 +103,17 @@ func TestUsageReadsTheBillingRouteTheGatewayServes(t *testing.T) {
 	}
 	requireServedByGateway(t, ps)
 }
+
+func TestCallRefusesAServiceNameThatIsNotOneRouteSegment(t *testing.T) {
+	ps := packGateway(t, map[string]func(*packServer, http.ResponseWriter, *http.Request){})
+	for _, service := range []string{"../admin", "a/b", "..", "svc?x=1", "svc%2f"} {
+		if _, err := runCommand(t, CallCmd(), service, "tool"); err == nil {
+			t.Errorf("%q was accepted", service)
+		}
+	}
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	if len(ps.hits) != 0 {
+		t.Errorf("requests reached the gateway: %v", ps.hits)
+	}
+}

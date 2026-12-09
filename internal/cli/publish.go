@@ -1280,6 +1280,11 @@ func buildBundleFor(root string, sel bundleSelector) (manifestContent []byte, bu
 			return walkErr
 		}
 		if d.IsDir() {
+			// Repository metadata holds remotes with credentials and the
+			// history of files that were deleted for being secret.
+			if d.Name() == ".git" || d.Name() == ".hg" || d.Name() == ".svn" {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 
@@ -1347,7 +1352,7 @@ func buildBundleFor(root string, sel bundleSelector) (manifestContent []byte, bu
 		}
 
 		hdr := &tar.Header{
-			Name:    e.rel,
+			Name:    filepath.ToSlash(e.rel),
 			Mode:    0o644,
 			Size:    int64(len(data)),
 			ModTime: time.Unix(0, 0), // deterministic

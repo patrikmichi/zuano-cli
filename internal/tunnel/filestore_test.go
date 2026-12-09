@@ -113,3 +113,27 @@ func TestFileRefLargerThanTheCapIsRefusedBeforeFetching(t *testing.T) {
 		t.Errorf("%+v, %d hits", res.Err, hits.Load())
 	}
 }
+
+func TestBrokerConnectURLRefusesPlainTransportToARemoteBroker(t *testing.T) {
+	for _, tc := range []struct {
+		url string
+		ok  bool
+	}{
+		{"https://broker.example.com", true},
+		{"wss://broker.example.com", true},
+		{"http://127.0.0.1:8787", true},
+		{"ws://localhost:8787", true},
+		{"http://broker.example.com", false},
+		{"ws://10.0.0.5", false},
+		{"ftp://broker.example.com", false},
+	} {
+		a := &Agent{}
+		cfg := &Config{}
+		cfg.Broker.URL = tc.url
+		a.cfgPtr.Store(cfg)
+		_, err := brokerConnectURL(a)
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: err = %v, want ok = %v", tc.url, err, tc.ok)
+		}
+	}
+}

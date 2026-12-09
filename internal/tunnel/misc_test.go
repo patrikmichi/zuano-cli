@@ -268,7 +268,7 @@ func TestVersionsAndAutoUpdatePolicy(t *testing.T) {
 		a, b string
 		want int
 		ok   bool
-	}{{"1.4.2", "1.4.1", 1, true}, {"v1.4.2", "1.5.0", -1, true}, {"2.0.0", "2.0.0", 0, true}, {"1.4.2-rc1", "1.4.2", 0, true}, {"dev", "1.0.0", 0, false}, {"1.2", "1.2.0", 0, false}} {
+	}{{"1.4.2", "1.4.1", 1, true}, {"v1.4.2", "1.5.0", -1, true}, {"2.0.0", "2.0.0", 0, true}, {"1.4.2-rc1", "1.4.2", -1, true}, {"dev", "1.0.0", 0, false}, {"1.2", "1.2.0", 0, false}} {
 		if got, ok := CompareVersions(tc.a, tc.b); got != tc.want || ok != tc.ok {
 			t.Errorf("CompareVersions(%q,%q) = %d,%v", tc.a, tc.b, got, ok)
 		}

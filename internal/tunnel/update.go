@@ -1,6 +1,7 @@
 package tunnel
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -86,7 +87,7 @@ func ParseVersion(s string) ([3]int, bool) {
 }
 
 // CompareVersions returns -1, 0 or 1; ok is false when either is not a version.
-func CompareVersions(a, b string) (cmp int, ok bool) {
+func CompareVersions(a, b string) (order int, ok bool) {
 	va, oka := ParseVersion(a)
 	vb, okb := ParseVersion(b)
 	if !oka || !okb {
@@ -100,7 +101,49 @@ func CompareVersions(a, b string) (cmp int, ok bool) {
 			return 1, true
 		}
 	}
-	return 0, true
+	return comparePreRelease(preRelease(a), preRelease(b)), true
+}
+
+// preRelease is the part of a version after the first hyphen, without build
+// metadata.
+func preRelease(v string) string {
+	v, _, _ = strings.Cut(strings.TrimSpace(v), "+")
+	_, pre, _ := strings.Cut(v, "-")
+	return pre
+}
+
+// comparePreRelease orders two pre-release strings of equal major.minor.patch:
+// a release is later than any pre-release of it, and identifiers compare as
+// numbers when both are numeric, as text otherwise.
+func comparePreRelease(a, b string) int {
+	switch {
+	case a == b:
+		return 0
+	case a == "":
+		return 1
+	case b == "":
+		return -1
+	}
+	as, bs := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < len(as) && i < len(bs); i++ {
+		an, aerr := strconv.Atoi(as[i])
+		bn, berr := strconv.Atoi(bs[i])
+		var c int
+		switch {
+		case aerr == nil && berr == nil:
+			c = cmp.Compare(an, bn)
+		case aerr == nil:
+			c = -1
+		case berr == nil:
+			c = 1
+		default:
+			c = strings.Compare(as[i], bs[i])
+		}
+		if c != 0 {
+			return c
+		}
+	}
+	return cmp.Compare(len(as), len(bs))
 }
 
 // BumpClass says how far apart two versions are: major, minor or patch.

@@ -153,9 +153,8 @@ func DeviceLogin(ctx context.Context, gatewayURL string, profile keychain.Profil
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		var errBody map[string]string
-		_ = decodeJSONCapped(resp.Body, &errBody)
-		return nil, fmt.Errorf("device code request failed (%d): %s", resp.StatusCode, errBody["error_description"])
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+		return nil, fmt.Errorf("device code request failed (%d): %s", resp.StatusCode, textsafe.Clean(client.RefusalText(raw)))
 	}
 
 	var dc DeviceCodeResponse

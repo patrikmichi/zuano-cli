@@ -3,9 +3,11 @@ package auth
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 
 	"github.com/patrikmichi/zuano-cli/internal/client"
+	"github.com/patrikmichi/zuano-cli/internal/textsafe"
 )
 
 // WhoamiResponse is the JSON returned by /api/cli/whoami. OrgID is the
@@ -45,9 +47,8 @@ func Whoami(ctx context.Context, c *client.Client, full bool) (*WhoamiResponse, 
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		var errBody map[string]string
-		_ = client.DecodeJSON(resp.Body, &errBody)
-		return nil, fmt.Errorf("whoami failed (%d): %s", resp.StatusCode, errBody["error"])
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+		return nil, fmt.Errorf("whoami failed (%d): %s", resp.StatusCode, textsafe.Clean(client.RefusalText(raw)))
 	}
 
 	var wr WhoamiResponse

@@ -71,7 +71,7 @@ func refreshOAuthToken(ctx context.Context, gatewayURL, refreshToken string, pro
 	// to whatever origin the response pointed at.
 	resp, err := NoRedirectHTTPClient().Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("POST %s: %w", endpoint, err)
+		return nil, &RefreshUnavailableError{Err: fmt.Errorf("POST %s: %w", endpoint, err)}
 	}
 	defer resp.Body.Close()
 
@@ -81,13 +81,12 @@ func refreshOAuthToken(ctx context.Context, gatewayURL, refreshToken string, pro
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		var errBody map[string]string
-		_ = json.Unmarshal(respBody, &errBody)
-		desc := errBody["error_description"]
-		if desc == "" {
-			desc = errBody["error"]
+		desc := RefusalText(respBody)
+		failure := fmt.Errorf("refresh failed (%d): %s", resp.StatusCode, desc)
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+			return nil, &RefreshUnavailableError{Err: failure, RetryAfter: resp.Header.Get("Retry-After")}
 		}
-		return nil, fmt.Errorf("refresh failed (%d): %s", resp.StatusCode, desc)
+		return nil, failure
 	}
 
 	var rr refreshResult
@@ -98,4 +97,76 @@ func refreshOAuthToken(ctx context.Context, gatewayURL, refreshToken string, pro
 		return nil, fmt.Errorf("refresh response missing token fields")
 	}
 	return &rr, nil
+}
+
+// RefreshUnavailableError reports a refresh that failed for a reason that does
+// not say the session is gone: the gateway could not be reached, was busy
+// rotating the same session, or answered with a server error. The session is
+// still good and the command can be tried again.
+type RefreshUnavailableError struct {
+	Err        error
+	RetryAfter string
+}
+
+func (e *RefreshUnavailableError) Error() string {
+	msg := "could not refresh the session right now, try again shortly: " + e.Err.Error()
+	if e.RetryAfter != "" {
+		msg += " (the gateway asks for " + e.RetryAfter + " seconds)"
+	}
+	return msg
+}
+
+func (e *RefreshUnavailableError) Unwrap() error { return e.Err }
+
+// RefusalText reads the sentence of a refusal in any of the shapes the gateway
+// uses: {"error_description"}, {"error": "code", "message"} and
+// {"error": {"code", "message"}}.
+func RefusalText(body []byte) string {
+	var doc struct {
+		Error       json.RawMessage `json:"error"`
+		Description string          `json:"error_description"`
+		Message     string          `json:"message"`
+	}
+	if json.Unmarshal(body, &doc) != nil {
+		return ""
+	}
+	if doc.Description != "" {
+		return doc.Description
+	}
+	if doc.Message != "" {
+		return doc.Message
+	}
+	var nested struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(doc.Error, &nested) == nil && (nested.Message != "" || nested.Code != "") {
+		if nested.Message != "" {
+			return nested.Message
+		}
+		return nested.Code
+	}
+	var code string
+	_ = json.Unmarshal(doc.Error, &code)
+	return code
+}
+
+// RefusalCode reads the machine-readable code of a refusal in the same shapes
+// as RefusalText.
+func RefusalCode(body []byte) string {
+	var doc struct {
+		Error json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal(body, &doc) != nil {
+		return ""
+	}
+	var code string
+	if json.Unmarshal(doc.Error, &code) == nil {
+		return code
+	}
+	var nested struct {
+		Code string `json:"code"`
+	}
+	_ = json.Unmarshal(doc.Error, &nested)
+	return nested.Code
 }

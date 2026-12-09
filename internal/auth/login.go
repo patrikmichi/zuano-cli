@@ -320,11 +320,8 @@ func exchangeCodeContext(ctx context.Context, gatewayURL, code, verifier, redire
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		var refusal struct {
-			Error string `json:"error"`
-		}
-		_ = decodeJSONCapped(resp.Body, &refusal)
-		if hint := tokenErrorHint(refusal.Error); hint != nil {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+		if hint := tokenErrorHint(client.RefusalCode(raw)); hint != nil {
 			return nil, hint
 		}
 		return nil, fmt.Errorf("token exchange failed (HTTP %d)", resp.StatusCode)

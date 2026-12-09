@@ -1,6 +1,7 @@
 package client_test
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -104,4 +105,49 @@ func TestResolve_SessionStoredBeforeGatewayBindingIsNotUsedInAnyNamespace(t *tes
 			}
 		})
 	}
+}
+
+func TestDo_ABusyGatewayDuringRefreshIsNotReportedAsALoggedOutSession(t *testing.T) {
+	withTempHome(t)
+	t.Setenv("ZUANO_API_KEY", "")
+	t.Setenv("ZUANO_EMAIL", "")
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/cli/refresh" {
+			w.Header().Set("Retry-After", "2")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":{"code":"refresh_in_progress","message":"Another refresh is running."}}`))
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer gw.Close()
+	seedSession(t, gw.URL, "user@example.com", keychain.TokenData{AccessToken: "a", RefreshToken: "r"})
+	c, err := client.Resolve(gw.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := c.Get("/api/whoami")
+	if resp != nil {
+		resp.Body.Close()
+	}
+	var busy *client.RefreshUnavailableError
+	if !errors.As(err, &busy) || busy.RetryAfter != "2" || !strings.Contains(err.Error(), "Another refresh is running.") {
+		t.Fatalf("err = %v", err)
+	}
+
+	rejected := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
+	}))
+	defer rejected.Close()
+	seedSession(t, rejected.URL, "user@example.com", keychain.TokenData{AccessToken: "a", RefreshToken: "r"})
+	c, err = client.Resolve(rejected.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err = c.Get("/api/whoami")
+	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("a refused refresh must stay a 401: %v", err)
+	}
+	resp.Body.Close()
 }

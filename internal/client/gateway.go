@@ -534,6 +534,10 @@ func (c *Client) doAuthorized(req *http.Request) (*http.Response, error) {
 	refreshErr := c.refreshLocked(ctx)
 	retryToken := c.AccessToken
 	c.mu.Unlock()
+	var unavailable *RefreshUnavailableError
+	if errors.As(refreshErr, &unavailable) {
+		return nil, unavailable
+	}
 	if refreshErr != nil {
 		return unauthorizedResponse(req), nil
 	}

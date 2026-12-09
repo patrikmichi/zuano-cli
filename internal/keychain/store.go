@@ -179,22 +179,32 @@ func keyringGet(account string) (string, error) {
 	return raw, err
 }
 
+// legacyServiceName is the keychain service releases named after the old
+// product used; their sessions are email-only entries there.
+const legacyServiceName = "relay-cli"
+
+// unboundServices are the keychain services that can hold an email-only entry.
+var unboundServices = []string{serviceName, legacyServiceName}
+
 // HasUnboundToken reports whether an email-only entry, written before
 // sessions were bound to a gateway, exists for email. It is never used to
 // sign in: the entry carries no proof of which gateway issued it.
 func HasUnboundToken(email string) bool {
-	_, err := keyring.Get(serviceName, unboundAccountKey(email))
-	return err == nil
+	for _, svc := range unboundServices {
+		if _, err := keyring.Get(svc, unboundAccountKey(email)); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
-// DeleteUnboundToken removes the email-only entry for email. Idempotent.
+// DeleteUnboundToken removes the email-only entries for email. Idempotent.
 func DeleteUnboundToken(email string) error {
-	err := keyring.Delete(serviceName, unboundAccountKey(email))
-	if err == keyring.ErrNotFound {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("delete unbound token for %s: %w", email, err)
+	for _, svc := range unboundServices {
+		err := keyring.Delete(svc, unboundAccountKey(email))
+		if err != nil && err != keyring.ErrNotFound {
+			return fmt.Errorf("delete unbound token for %s: %w", email, err)
+		}
 	}
 	return nil
 }

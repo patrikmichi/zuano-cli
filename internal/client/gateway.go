@@ -229,6 +229,9 @@ func Resolve(gatewayURL string, opts ...ClientOption) (*Client, error) {
 
 	tokenData, err := keychain.ReadProfileToken(profile, origin, email)
 	if errors.Is(err, keychain.ErrNotFound) {
+		if !agent && keychain.HasUnboundToken(email) {
+			fmt.Fprintf(os.Stderr, "%s: the stored session for %s predates gateway binding and is not used; run `%s` to sign in again\n", brand.Name, email, brand.Cmd("login"))
+		}
 		if agent {
 			return nil, ErrAgentNotLoggedIn
 		}

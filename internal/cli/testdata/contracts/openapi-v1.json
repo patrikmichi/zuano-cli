@@ -53532,6 +53532,448 @@
         ]
       }
     },
+    "/org/gateway-settings": {
+      "get": {
+        "operationId": "org.gateway_settings.get",
+        "summary": "The organization’s gateway settings; the defaults while none were saved.",
+        "security": [
+          {
+            "browserSession": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "mcpDefaultSurface": {
+                      "type": "string",
+                      "enum": [
+                        "router",
+                        "full"
+                      ],
+                      "description": "The tool surface `/api/mcp` serves without a `mode`: the search tools only, or the clipped full list."
+                    },
+                    "codeModeEnabled": {
+                      "type": "boolean",
+                      "description": "Whether agents of the organization may run code."
+                    },
+                    "codeModeMaxCallsPerRun": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Most governed calls one run may make; null leaves it to the platform ceiling."
+                    },
+                    "codeModeMaxWritesPerRun": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Most non-read calls one run may make; null leaves it to the platform ceiling."
+                    },
+                    "codeModeTimeoutMs": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Longest one run may take, in milliseconds; null leaves it to the plan ceiling."
+                    },
+                    "codeModeInnerWriteGrants": {
+                      "type": "string",
+                      "enum": [
+                        "per_call",
+                        "grant"
+                      ],
+                      "description": "`per_call`: every write inside a run needs its own approval. `grant`: a service grant covers it."
+                    },
+                    "searchSemantic": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "platform_only",
+                        "all"
+                      ],
+                      "description": "Whether tool descriptions are embedded for search: never, only the platform’s, or the organization’s own too (on its own model key)."
+                    }
+                  },
+                  "required": [
+                    "mcpDefaultSurface",
+                    "codeModeEnabled",
+                    "codeModeMaxCallsPerRun",
+                    "codeModeMaxWritesPerRun",
+                    "codeModeTimeoutMs",
+                    "codeModeInnerWriteGrants",
+                    "searchSemantic"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalValidation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RefusalPlain"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RefusalReauth"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RefusalPlain"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RefusalSuspended"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalRateLimited"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalPlain"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RefusalBillingUnavailable"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RefusalPlain"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "org.gateway_settings.put",
+        "summary": "Change the organization’s gateway settings. Send what changes; at least one field.",
+        "security": [
+          {
+            "browserSession": []
+          }
+        ],
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "mcpDefaultSurface": {
+                    "type": "string",
+                    "enum": [
+                      "router",
+                      "full"
+                    ]
+                  },
+                  "codeModeEnabled": {
+                    "type": "boolean"
+                  },
+                  "codeModeMaxCallsPerRun": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1000
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "codeModeMaxWritesPerRun": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "codeModeTimeoutMs": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1000,
+                        "maximum": 300000
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "codeModeInnerWriteGrants": {
+                    "type": "string",
+                    "enum": [
+                      "per_call",
+                      "grant"
+                    ]
+                  },
+                  "searchSemantic": {
+                    "type": "string",
+                    "enum": [
+                      "off",
+                      "platform_only",
+                      "all"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "mcpDefaultSurface": {
+                      "type": "string",
+                      "enum": [
+                        "router",
+                        "full"
+                      ],
+                      "description": "The tool surface `/api/mcp` serves without a `mode`: the search tools only, or the clipped full list."
+                    },
+                    "codeModeEnabled": {
+                      "type": "boolean",
+                      "description": "Whether agents of the organization may run code."
+                    },
+                    "codeModeMaxCallsPerRun": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Most governed calls one run may make; null leaves it to the platform ceiling."
+                    },
+                    "codeModeMaxWritesPerRun": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Most non-read calls one run may make; null leaves it to the platform ceiling."
+                    },
+                    "codeModeTimeoutMs": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Longest one run may take, in milliseconds; null leaves it to the plan ceiling."
+                    },
+                    "codeModeInnerWriteGrants": {
+                      "type": "string",
+                      "enum": [
+                        "per_call",
+                        "grant"
+                      ],
+                      "description": "`per_call`: every write inside a run needs its own approval. `grant`: a service grant covers it."
+                    },
+                    "searchSemantic": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "platform_only",
+                        "all"
+                      ],
+                      "description": "Whether tool descriptions are embedded for search: never, only the platform’s, or the organization’s own too (on its own model key)."
+                    }
+                  },
+                  "required": [
+                    "mcpDefaultSurface",
+                    "codeModeEnabled",
+                    "codeModeMaxCallsPerRun",
+                    "codeModeMaxWritesPerRun",
+                    "codeModeTimeoutMs",
+                    "codeModeInnerWriteGrants",
+                    "searchSemantic"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalValidation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RefusalPlain"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RefusalReauth"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RefusalPlain"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RefusalSuspended"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalRateLimited"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalPlain"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RefusalBillingUnavailable"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RefusalPlain"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/org/recipe-settings": {
       "get": {
         "operationId": "recipes.settings.get",
@@ -90702,7 +91144,8 @@
               "agent_revoked",
               "binding_not_supported",
               "broker_unavailable",
-              "rate_limiter_unavailable"
+              "rate_limiter_unavailable",
+              "not_configured"
             ]
           },
           "message": {

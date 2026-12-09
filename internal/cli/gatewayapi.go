@@ -141,6 +141,7 @@ var refusalExit = map[string]int{
 	"version_already_yanked": exitVersionNotWithdrawn,
 	"handle_taken":           exitHandleUnavailable,
 	"handle_reserved":        exitHandleUnavailable,
+	"not_configured":         exitNotConfigured,
 }
 
 // Refusal codes the gateway also writes on routes unrelated to the market.

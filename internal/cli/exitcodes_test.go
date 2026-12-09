@@ -197,3 +197,10 @@ func TestA2ARefusalsEndWithTheirExitStatus(t *testing.T) {
 		})
 	}
 }
+
+func TestNotConfiguredRefusalHasItsOwnExitStatus(t *testing.T) {
+	err := gatewayStatusError(503, []byte(`{"error":"not_configured","message":"Slack is not set up on this deployment."}`))
+	if exitCodeOf(err) != exitNotConfigured || !strings.Contains(err.Error(), "Slack is not set up") {
+		t.Errorf("exit %d: %v", exitCodeOf(err), err)
+	}
+}

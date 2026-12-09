@@ -152,6 +152,7 @@ the constants in the code, both ways.
 | 70 | `verification_failed` | `400` `invalid_token` or `409` `verification_expired` on the publisher verification routes, or a domain check that found no proof; also `409` `domain_unverified` on an organisation domain's verify |
 | 71 | `handle_unavailable` | `409` `handle_taken` or `handle_reserved` |
 | 72 | `account_not_connected` | `-32042` whose link is `/api/fw/oauth/start?upstream=<slug>`: the person has not connected their own account to a firewalled server, and no `--wait` was given or the wait ended first |
+| 73 | `not_configured` | `503` `not_configured`: the gateway has no provider set up for what was asked, such as a chat integration; an operator has to configure the deployment, retrying does not help |
 
 The agent-to-agent refusals that say nothing about the caller (`a2a_agent_unavailable`,
 `a2a_skill_unknown`, `a2a_part_unsupported`, `a2a_dispatch_unavailable`,

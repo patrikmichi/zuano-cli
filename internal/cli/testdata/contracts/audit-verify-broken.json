@@ -4,6 +4,7 @@
   "to": "2026-10-16",
   "events": 18234,
   "checkpoints": 30,
+  "unsignedHours": 0,
   "firstBadSeq": 9021,
   "reason": "hash mismatch at seq 9021"
 }

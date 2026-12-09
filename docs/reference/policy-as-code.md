@@ -22,13 +22,15 @@ dashboard or from a file, is a numbered **release** that can be rolled back.
 | `zuano policy explain <service> <tool>` | yes | `GET /api/v1/risk-policy/preview`; also prints the file and line of the deciding rule |
 
 The gateway serves `validate`, `plan`, `apply` (with `--resume`) and `freeze` to
-a CI job's policy token. It serves `export`, `init --from-live`, `status`,
-`releases` and `rollback` only to a signed-in browser session and refuses a
-token with `browser_session_required`; those commands then say to use the
-dashboard.
+a CI job's policy token, and the reads (`export`, `init --from-live`, `status`,
+`releases`, `diff`) to a CI token with the `policy:plan` scope. A personal
+`zuano login` with the admin role may call the reads, `diff`, `explain` and
+`audit verify`; API keys, agent sessions and MCP tokens may not. `rollback`
+needs a browser session; a gateway that refuses the CLI with
+`browser_session_required` gets a message pointing to the dashboard.
 
-`diff`, `releases diff`, `explain` and `audit verify` call routes a gateway may
-not have yet; the command then says the gateway does not support it yet.
+Against a gateway that predates `diff`, `releases diff`, `explain` or
+`audit verify`, the command says the gateway does not support it yet.
 
 `--dir` (default `zuano`) is the directory of policy files. The shapes are in
 [gateway-contracts.md](gateway-contracts.md).

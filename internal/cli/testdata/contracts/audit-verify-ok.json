@@ -4,6 +4,7 @@
   "to": "2026-10-16",
   "events": 18234,
   "checkpoints": 30,
+  "unsignedHours": 3,
   "firstBadSeq": null,
   "reason": null
 }

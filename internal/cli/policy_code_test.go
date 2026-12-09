@@ -594,3 +594,16 @@ func TestCommandsWhoseRouteTheGatewayLacksSaySoInsteadOfA404(t *testing.T) {
 		})
 	}
 }
+
+func TestReleaseDiffRefusalsKeepTheGatewaysSentence(t *testing.T) {
+	policyGateway(t, routeMap{
+		"GET /api/v1/policy/releases/rel_2/diff": jsonReply(409, `{"error":"policy_release_unverified","message":"Release rel_2 does not match its signature."}`),
+		"GET /api/v1/policy/releases/rel_3/diff": jsonReply(503, `{"error":"policy_signing_unavailable","message":"Releases cannot be checked right now."}`),
+	})
+	for id, want := range map[string]string{"rel_2": "does not match its signature", "rel_3": "cannot be checked right now"} {
+		_, err := runCommand(t, PolicyCmd(), "releases", "diff", id, "rel_1")
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "does not support") {
+			t.Errorf("%s: %v", id, err)
+		}
+	}
+}

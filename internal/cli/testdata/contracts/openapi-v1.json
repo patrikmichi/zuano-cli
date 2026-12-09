@@ -14999,6 +14999,188 @@
         ]
       }
     },
+    "/audit/verify": {
+      "get": {
+        "operationId": "audit.verify",
+        "summary": "Check the organization's audit rows between `from` and `to` against the signed hourly checkpoints, with the check an exported bundle is verified with: each hour's rows are hashed again and compared with the signed root. `to` defaults to now and `from` to a day before `to`; a range is at most 31 days and never reaches back past the plan's audit retention. The range is widened to whole UTC hours, and `from` and `to` in the answer are the hours checked. `ok` is false when an hour's rows were edited or removed, a checkpoint's signature or key does not hold, or a checkpoint has no rows; `firstBadSeq` is the id of the first row of the earliest such hour and `reason` says what failed. Hours that have rows and no checkpoint (the hour in progress, or a period before checkpoints were signed) are counted in `unsignedHours` and are not failures. Owners and admins in a browser session or with their own CLI login (`zuano login`; an API key or an agent credential is refused with `403 browser_session_required`).",
+        "security": [
+          {
+            "browserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "from": {
+                      "type": "string"
+                    },
+                    "to": {
+                      "type": "string"
+                    },
+                    "events": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "checkpoints": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "unsignedHours": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "firstBadSeq": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "reason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "from",
+                    "to",
+                    "events",
+                    "checkpoints",
+                    "unsignedHours",
+                    "firstBadSeq",
+                    "reason"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalValidation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RefusalPlain"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RefusalReauth"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RefusalPlain"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RefusalSuspended"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalRateLimited"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalPlain"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RefusalBillingUnavailable"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RefusalPlain"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "servers": [
+          {
+            "url": "https://app.zuano.ai/api/admin"
+          }
+        ]
+      }
+    },
     "/auth-configs": {
       "get": {
         "operationId": "authConfigs.list",
@@ -56591,10 +56773,17 @@
     "/policy/document": {
       "get": {
         "operationId": "policy.document.get",
-        "summary": "The live policy as files that compile back to it: `policy.yaml` for the sections and one enveloped file per kind in the document (\"download as code\"). `contentHash` identifies what was exported, and `releaseId` is the live release it came from. Packs a document extended are folded into its sections. Browser sessions only; owners and admins.",
+        "summary": "The live policy as files that compile back to it: `policy.yaml` for the sections and one enveloped file per kind in the document (\"download as code\"). `contentHash` identifies what was exported, and `releaseId` is the live release it came from. Packs a document extended are folded into its sections. Owners and admins in a browser session or with their own CLI login (`zuano login`; an API key or an agent credential is refused with `403 browser_session_required`), or a repository's CI job with a policy token that carries `policy:plan` whose run-as member is still an administrator.",
         "security": [
           {
-            "browserSession": []
+            "browserSession": [
+              "policy:plan"
+            ]
+          },
+          {
+            "workloadToken": [
+              "policy:plan"
+            ]
           }
         ],
         "parameters": [],
@@ -60027,10 +60216,17 @@
     "/policy/releases": {
       "get": {
         "operationId": "policy.releases.list",
-        "summary": "The organization's policy releases, newest first. Each names who made it, when, and whether it is the live one; the policy values a release holds are never returned. Browser sessions only; owners and admins.",
+        "summary": "The organization's policy releases, newest first. Each names who made it, when, and whether it is the live one; the policy values a release holds are never returned. Owners and admins in a browser session or with their own CLI login (`zuano login`; an API key or an agent credential is refused with `403 browser_session_required`), or a repository's CI job with a policy token that carries `policy:plan` whose run-as member is still an administrator.",
         "security": [
           {
-            "browserSession": []
+            "browserSession": [
+              "policy:plan"
+            ]
+          },
+          {
+            "workloadToken": [
+              "policy:plan"
+            ]
           }
         ],
         "parameters": [
@@ -60164,6 +60360,16 @@
                       "$ref": "#/components/schemas/RefusalReauth"
                     }
                   ]
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalPlan"
                 }
               }
             }
@@ -60548,10 +60754,17 @@
     "/policy/releases/{id}": {
       "get": {
         "operationId": "policy.releases.get",
-        "summary": "One release: who made it, why, which top-level sections differ from the release before it, and any upstreams a rollback left out. The policy values are never returned. Browser sessions only; owners and admins.",
+        "summary": "One release: who made it, why, which top-level sections differ from the release before it, and any upstreams a rollback left out. The policy values are never returned. Owners and admins in a browser session or with their own CLI login (`zuano login`; an API key or an agent credential is refused with `403 browser_session_required`), or a repository's CI job with a policy token that carries `policy:plan` whose run-as member is still an administrator.",
         "security": [
           {
-            "browserSession": []
+            "browserSession": [
+              "policy:plan"
+            ]
+          },
+          {
+            "workloadToken": [
+              "policy:plan"
+            ]
           }
         ],
         "parameters": [
@@ -60692,6 +60905,193 @@
                       "$ref": "#/components/schemas/RefusalReauth"
                     }
                   ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RefusalPlain"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RefusalSuspended"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalPlain"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalRateLimited"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalPlain"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RefusalBillingUnavailable"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RefusalPlain"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/policy/releases/{id}/diff": {
+      "get": {
+        "operationId": "policy.releases.diff",
+        "summary": "What changes moving from `against` to this release: a release id, or `live` for the policy in force now; without it, from the release before this one (every entry is new for the first release). Each change has its `path`, whether it loosens, tightens or does not move protection, and the `before` and `after` values (null for an entry that is added or removed). Both releases are checked against their signatures first, and only the organization's own releases are found (`404` otherwise). The values can name members, so this is read by the same callers as the policy document: Owners and admins in a browser session or with their own CLI login (`zuano login`; an API key or an agent credential is refused with `403 browser_session_required`), or a repository's CI job with a policy token that carries `policy:plan` whose run-as member is still an administrator.",
+        "security": [
+          {
+            "browserSession": [
+              "policy:plan"
+            ]
+          },
+          {
+            "workloadToken": [
+              "policy:plan"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            }
+          },
+          {
+            "name": "against",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "changes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "path": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "loosening",
+                              "tightening",
+                              "neutral"
+                            ]
+                          },
+                          "before": {},
+                          "after": {}
+                        },
+                        "required": [
+                          "path",
+                          "kind",
+                          "before",
+                          "after"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "changes"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalValidation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RefusalPlain"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RefusalReauth"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalPlan"
                 }
               }
             }
@@ -62070,10 +62470,17 @@
     "/policy/status": {
       "get": {
         "operationId": "policy.status",
-        "summary": "Who manages the policy now (the dashboard or its repository), the live release, the repository, an open break-glass window, the drift between the two and the applies waiting for approval. Browser sessions only; owners and admins.",
+        "summary": "Who manages the policy now (the dashboard or its repository), the live release, the repository, an open break-glass window, the drift between the two and the applies waiting for approval. Owners and admins in a browser session or with their own CLI login (`zuano login`; an API key or an agent credential is refused with `403 browser_session_required`), or a repository's CI job with a policy token that carries `policy:plan` whose run-as member is still an administrator.",
         "security": [
           {
-            "browserSession": []
+            "browserSession": [
+              "policy:plan"
+            ]
+          },
+          {
+            "workloadToken": [
+              "policy:plan"
+            ]
           }
         ],
         "parameters": [],
@@ -72178,6 +72585,308 @@
             "url": "https://app.zuano.ai/api/artifacts"
           }
         ]
+      }
+    },
+    "/risk-policy/preview": {
+      "post": {
+        "operationId": "risk_policy.preview",
+        "summary": "What the organization's risk policy answers for a call of `service.tool` with `params` made by a credential of kind `principal` (default `browser`): the risk class the policy stage derives, and the decision with the rule that made it. It asks the evaluator real calls use, so the two cannot disagree; the call is not made, held or recorded. Only the risk policy is judged: grants, the firewall, session policies and approvals already given are not. `params` travel in the body and are never logged, because the arguments of a call can hold sensitive values. The organization is always the caller's own; there is no way to name another one. `decision.sourceRef` places the deciding rule in the live policy document as `policy.yaml` is exported by `GET /policy/document` (a repository's own file layout can differ); it is null for a default. Owners and admins in a browser session or with their own CLI login (`zuano login`; an API key or an agent credential is refused with `403 browser_session_required`).",
+        "security": [
+          {
+            "browserSession": []
+          }
+        ],
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "service": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "tool": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "params": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {}
+                  },
+                  "principal": {
+                    "type": "string",
+                    "enum": [
+                      "browser",
+                      "cli_personal",
+                      "cli_agent",
+                      "mcp_client",
+                      "api_key_personal",
+                      "api_key_agent",
+                      "run",
+                      "api_key_project",
+                      "end_user_session",
+                      "workload",
+                      "chain",
+                      "a2a_peer"
+                    ]
+                  }
+                },
+                "required": [
+                  "service",
+                  "tool"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "service": {
+                      "type": "string"
+                    },
+                    "tool": {
+                      "type": "string"
+                    },
+                    "risk": {
+                      "type": "string",
+                      "enum": [
+                        "read",
+                        "write",
+                        "destructive",
+                        "outward"
+                      ]
+                    },
+                    "principal": {
+                      "type": "string",
+                      "enum": [
+                        "browser",
+                        "cli_personal",
+                        "cli_agent",
+                        "mcp_client",
+                        "api_key_personal",
+                        "api_key_agent",
+                        "run",
+                        "api_key_project",
+                        "end_user_session",
+                        "workload",
+                        "chain",
+                        "a2a_peer"
+                      ]
+                    },
+                    "decision": {
+                      "type": "object",
+                      "properties": {
+                        "mode": {
+                          "type": "string",
+                          "enum": [
+                            "off",
+                            "approval",
+                            "allowed"
+                          ]
+                        },
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "org_tool_override",
+                            "org_matrix",
+                            "default",
+                            "policy_unavailable",
+                            "agency_layer",
+                            "session",
+                            "project",
+                            "platform_block"
+                          ]
+                        },
+                        "ruleId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "predicate": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "changeableBy": {
+                          "type": "string",
+                          "enum": [
+                            "org_admin",
+                            "agency",
+                            "platform"
+                          ]
+                        },
+                        "sourceRef": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "file": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "line": {
+                                  "anyOf": [
+                                    {
+                                      "type": "integer",
+                                      "minimum": -9007199254740991,
+                                      "maximum": 9007199254740991
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "file",
+                                "line"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "mode",
+                        "source",
+                        "ruleId",
+                        "predicate",
+                        "changeableBy",
+                        "sourceRef"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "service",
+                    "tool",
+                    "risk",
+                    "principal",
+                    "decision"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalValidation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RefusalPlain"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RefusalReauth"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RefusalPlain"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RefusalSuspended"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalPlain"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalRateLimited"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalPlain"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RefusalBillingUnavailable"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RefusalPlain"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/runs": {

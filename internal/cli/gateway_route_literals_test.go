@@ -125,11 +125,7 @@ func gatewayPathUses(t *testing.T) []routeUse {
 // serve yet; each command that uses one says so instead of failing on a 404.
 // An entry fails TestPendingGatewayRoutesAreStillMissing as soon as the route
 // is in gateway-routes.txt, so the list cannot outlive the gap.
-var pendingGatewayRoutes = []string{
-	"GET /api/admin/audit/verify",
-	"GET /api/v1/risk-policy/preview",
-	"GET /api/v1/policy/releases/{}/diff",
-}
+var pendingGatewayRoutes = []string{}
 
 func pendingRoutes() []gatewayRoute {
 	var out []gatewayRoute
@@ -147,7 +143,7 @@ func TestPendingGatewayRoutesAreStillMissing(t *testing.T) {
 	}
 	for _, p := range pendingGatewayRoutes {
 		if served[p] {
-			t.Errorf("the gateway now serves %s: remove it from pendingGatewayRoutes, and from the unsupported-yet handling of its command", p)
+			t.Errorf("the gateway now serves %s: remove it from pendingGatewayRoutes", p)
 		}
 	}
 }

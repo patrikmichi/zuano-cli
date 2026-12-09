@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/patrikmichi/zuano-cli/internal/client"
 	"github.com/patrikmichi/zuano-cli/internal/textsafe"
@@ -81,9 +82,11 @@ func policyRefusal(body []byte, env *mcpEnvelope) error {
 		if json.Unmarshal(raw, &doc) != nil {
 			continue
 		}
+		refusalReason := doc.Reason
 		code, ok := refusalCodes[doc.Reason]
 		if !ok {
 			// A REST refusal may carry the reason as its error code.
+			refusalReason = doc.Error
 			code, ok = refusalCodes[doc.Error]
 		}
 		if !ok {
@@ -96,7 +99,7 @@ func policyRefusal(body []byte, env *mcpEnvelope) error {
 		if msg == "" {
 			msg = "blocked by policy"
 		}
-		return &ExitError{Code: code, Msg: textsafe.Clean(msg)}
+		return refusalError(refusalReason, code, msg)
 	}
 	if env != nil && env.Error != nil {
 		reason := env.Error.Reason
@@ -108,12 +111,31 @@ func policyRefusal(body []byte, env *mcpEnvelope) error {
 			reason = data.Reason
 		}
 		if code, ok := refusalCodes[reason]; ok {
+			refusalReason := reason
 			msg := env.Error.Message
 			if msg == "" {
 				msg = "blocked by policy"
 			}
-			return &ExitError{Code: code, Msg: textsafe.Clean(msg)}
+			return refusalError(refusalReason, code, msg)
 		}
 	}
 	return nil
+}
+
+// refusalError ends a refused call with the status of its reason and the
+// gateway's sentence. An approval the gateway could not even ask for gets the
+// status that fits it: a key tied to no member is a denial and says what to
+// do, a route that lets nobody decide is a denial whose sentence already says
+// how to fix it, and an approver lookup that failed is a retry, not a denial.
+func refusalError(reason string, code int, msg string) error {
+	msg = textsafe.Clean(msg)
+	if reason == "approval_refused" {
+		switch {
+		case strings.HasPrefix(msg, "This key is not tied to a member"):
+			msg = strings.TrimRight(msg, ". ") + ". Create a new key while signed in as a member and use that one."
+		case strings.HasPrefix(msg, "Approvers could not be looked up"):
+			return &ExitError{Code: 1, Msg: msg}
+		}
+	}
+	return &ExitError{Code: code, Msg: msg}
 }

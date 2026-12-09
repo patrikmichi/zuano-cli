@@ -471,7 +471,7 @@ route does not list CLI sessions, which the risk policy plan asked for.
 
 | Route | Response |
 |---|---|
-| `GET /api/admin/audit/verify?from=&to=` | `{"ok", "from", "to", "events", "checkpoints", "firstBadSeq": null\|int, "reason": null\|text}`. Fixtures: `audit-verify-ok.json`, `audit-verify-broken.json` |
+| `GET /api/admin/audit/verify?from=&to=` | `{"ok", "from", "to", "events", "checkpoints", "unsignedHours", "firstBadSeq": null\|int, "reason": null\|text}`. Fixtures: `audit-verify-ok.json`, `audit-verify-broken.json` |
 
 Source: risk policy plan 5.10 and 5.13. The verify document is this client's
 decision. Exporting events uses the paged route under Observability below;
@@ -506,7 +506,9 @@ cli_<ulid>` and reads the gateway's `X-Request-Id`.
 
 ## Risk policy preview
 
-`GET /api/v1/risk-policy/preview?service=&tool=&params=<json>&principal=`.
+`POST /api/v1/risk-policy/preview` with `{"service", "tool", "params"?, "principal"?}`;
+the principal is a credential kind and the gateway's default is `browser`, the CLI sends
+`cli_personal` or `cli_agent` for its own session. An unknown key is a `400`.
 Fixtures: `policy-preview-off.json`, `policy-preview-approval.json`,
 `policy-preview-platform.json`.
 
@@ -820,7 +822,7 @@ client's decisions.
 | `POST /api/v1/policy/releases` | `{"files", "expectedParentId"?}` answers `200` `{"changed", "release": {"id", "seq", "source", ...}, "classification", "changes"}`; `202` `{"pendingApplyId", "url", "classification", "expiresAt"}` when an approval is required; `409` `policy_conflict` (exit 41) or `policy_managed_in_git` (exit 42) |
 | `GET /api/v1/policy/pending/{id}` | `{"id", "status": "pending\|approved\|applied\|denied\|expired\|superseded", "releaseId", "url", ...}`; `410` `policy_pending_expired` |
 | `GET /api/v1/policy/status` | `{"management": "dashboard\|git", "activeRelease": {"id", "seq", "source", "createdAt"}\|null, "repo": {"repo", "branch", ...}\|null, "breakGlass": {"until", "by", "reason"}\|null, "drift": {"live", "repo", "integrity"}, "pendingApplies"}` |
-| `GET /api/v1/policy/releases/{id}/diff?against=<release id>\|live` | `{"changes": [{"path", "kind", "before"?, "after"?, "file"?, "line"?}]}` |
+| `GET /api/v1/policy/releases/{id}/diff?against=<release id>\|live` | `{"changes": [{"path", "kind", "before", "after"}]}` from `against` (default: the parent) to the release; `before` or `after` is `null` for an entry added or removed; `409 policy_release_unverified`, `503 policy_signing_unavailable` |
 | `GET /api/v1/policy/releases?limit=&cursor=`, `GET .../{id}` | `{"items": [{"id", "seq", "source", "createdAt", "active", "actorRef", "reason"}], "nextCursor"?}`, `{"release": {..., "changedSections", "skippedUpstreams", "rolledBackTo"}}` |
 | `POST /api/v1/policy/releases/{id}/rollback` | `{}` answers `{"changed", "release": {"id", ...}, "classification", "changes", "skippedUpstreams"}`; `401 step_up_required` |
 | `POST /api/v1/policy/freeze` | `{}`; `{"changed", "release"}`; `401 step_up_required` |

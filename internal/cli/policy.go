@@ -1,11 +1,9 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 
@@ -17,9 +15,9 @@ import (
 )
 
 // principalKinds are the credential kinds the gateway's risk policy knows.
-var principalKinds = []string{"browser", "cli_personal", "cli_agent", "mcp_client", "api_key_personal", "api_key_agent", "run"}
+var principalKinds = []string{"browser", "cli_personal", "cli_agent", "mcp_client", "api_key_personal", "api_key_agent", "run", "api_key_project", "end_user_session", "workload", "chain", "a2a_peer"}
 
-// policyPreview mirrors GET /api/v1/risk-policy/preview.
+// policyPreview mirrors POST /api/v1/risk-policy/preview.
 type policyPreview struct {
 	Service   string `json:"service"`
 	Tool      string `json:"tool"`
@@ -71,17 +69,16 @@ session's: cli_agent in an agent session, cli_personal otherwise.`,
 			if err != nil {
 				return err
 			}
-			encoded, err := json.Marshal(params)
-			if err != nil {
-				return err
+			body := map[string]any{"service": args[0], "tool": args[1], "principal": principal}
+			if len(params) > 0 {
+				body["params"] = params
 			}
-			q := url.Values{"service": {args[0]}, "tool": {args[1]}, "params": {string(encoded)}, "principal": {principal}}
 			c, err := approvalsClient(f.gatewayURL)
 			if err != nil {
 				return err
 			}
 			var p policyPreview
-			raw, err := gatewayJSON(cmd.Context(), c, http.MethodGet, "/api/v1/risk-policy/preview?"+q.Encode(), nil, &p)
+			raw, err := gatewayJSON(cmd.Context(), c, http.MethodPost, "/api/v1/risk-policy/preview", body, &p)
 			if err != nil {
 				return unsupportedYet(err, "explaining a call against the risk policy")
 			}
@@ -103,13 +100,17 @@ session's: cli_agent in an agent session, cli_personal otherwise.`,
 var policyModes = map[string]string{"off": "Off", "approval": "Approval required", "allowed": "Allowed"}
 
 var policySources = map[string]string{
-	"platform_block":    "a platform block",
-	"org_tool_override": "an organisation tool override",
-	"org_matrix":        "the organisation's risk matrix",
-	"default":           "the built-in default",
+	"platform_block":     "a platform block",
+	"org_tool_override":  "an organisation tool override",
+	"org_matrix":         "the organisation's risk matrix",
+	"default":            "the built-in default",
+	"policy_unavailable": "a policy that could not be read",
+	"agency_layer":       "an agency policy layer",
+	"session":            "a session setting",
+	"project":            "the project's settings",
 }
 
-var policyOwners = map[string]string{"platform": "platform admins", "org_admin": "org admins"}
+var policyOwners = map[string]string{"platform": "platform admins", "org_admin": "org admins", "agency": "the agency"}
 
 func printPolicy(out io.Writer, p policyPreview) {
 	clean := textsafe.Clean

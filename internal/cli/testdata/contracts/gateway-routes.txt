@@ -140,6 +140,7 @@ GET /api/admin/approval-policy
 GET /api/admin/approval-routes
 GET /api/admin/approval-routes/{}
 GET /api/admin/audit
+GET /api/admin/audit/verify
 GET /api/admin/backup
 GET /api/admin/catalog/enabled
 GET /api/admin/catalog/resources/{}/access
@@ -638,6 +639,7 @@ GET /api/v1/policy/pending/{}
 GET /api/v1/policy/plans/{}
 GET /api/v1/policy/releases
 GET /api/v1/policy/releases/{}
+GET /api/v1/policy/releases/{}/diff
 GET /api/v1/policy/repo
 GET /api/v1/policy/status
 GET /api/v1/privacy/erasures
@@ -1172,6 +1174,7 @@ POST /api/v1/recipe-candidates/{}
 POST /api/v1/recipes
 POST /api/v1/recipes/{}
 POST /api/v1/risk-policy/overrides
+POST /api/v1/risk-policy/preview
 POST /api/v1/scim/tokens
 POST /api/v1/session-configs
 POST /api/v1/sessions

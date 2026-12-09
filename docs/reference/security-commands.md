@@ -30,7 +30,9 @@ Both commands need an organisation admin.
 | `zuano audit export [--from D] [--to D] [--format jsonl\|csv] [--user EMAIL] [--service] [--tool] [--outcome] [-o FILE] [--resume] [--org ID]` | `GET /api/org/{org}/observability/audit?...&cursor=` |
 
 `verify` asks the gateway to recompute the hash chain and check the signed
-daily checkpoints. It exits 0 when the log verifies and 1 when it does not,
+checkpoints of a window of up to 31 days (the last day by default, widened to
+whole UTC hours). Hours with no checkpoint yet are reported, not failed; a
+gateway without signing keys answers exit 73. It exits 0 when the log verifies and 1 when it does not,
 naming the first broken event. `export` pages through the events and writes
 them to stdout, or to `-o FILE`, which must not exist yet and is created with
 mode 0600. A file export keeps its position in `FILE.cursor`; if it stops,
@@ -41,7 +43,7 @@ run them. See [observability.md](observability.md).
 ## zuano policy
 
 `zuano policy explain <service> <tool> [--arg k=v] [--arg-json k=<json>] [--principal KIND] [--json]`
-calls `GET /api/v1/risk-policy/preview?service=&tool=&params=<json>&principal=`
+calls `POST /api/v1/risk-policy/preview` with `{service, tool, params, principal}`
 and prints the decision the organisation's risk matrix, the tool's overrides and
 the platform blocks give that call:
 

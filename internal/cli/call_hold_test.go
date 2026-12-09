@@ -189,3 +189,21 @@ func TestCallHold_ADeniedApprovalOnASingleCallExitsDenied(t *testing.T) {
 		t.Errorf("an error without a reason must keep exit 1: %d", exitCodeOf(err))
 	}
 }
+
+func TestCallHold_RefusalsOfAnApprovalNobodyCouldDecide(t *testing.T) {
+	for name, tc := range map[string]struct {
+		message string
+		exit    int
+		want    string
+	}{
+		"key tied to no member": {"This key is not tied to a member, so approvals do not apply.", exitDenied, "Create a new key while signed in as a member"},
+		"four-eyes":             {"This call needs an approval, but the approval route allows nobody to decide it (four-eyes bars the requester and no other approver exists). Add an approver or relax the route.", exitDenied, "Add an approver or relax the route"},
+		"lookup failed":         {"Approvers could not be looked up, so this call cannot ask for an approval; try again shortly", 1, "try again shortly"},
+	} {
+		newHoldGateway(t, `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"`+tc.message+`","data":{"reason":"approval_refused"}}}`)
+		_, err := runCommand(t, CallCmd(), "stripe", "create_refund")
+		if exitCodeOf(err) != tc.exit || err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: exit %d, %v", name, exitCodeOf(err), err)
+		}
+	}
+}

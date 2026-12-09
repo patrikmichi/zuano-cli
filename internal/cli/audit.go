@@ -51,13 +51,15 @@ func (f auditFilter) query(extra url.Values) (url.Values, error) {
 
 // auditVerifyResult mirrors GET /api/admin/audit/verify.
 type auditVerifyResult struct {
-	OK          bool    `json:"ok"`
-	From        string  `json:"from"`
-	To          string  `json:"to"`
-	Events      int64   `json:"events"`
-	Checkpoints int64   `json:"checkpoints"`
-	FirstBadSeq *int64  `json:"firstBadSeq"`
-	Reason      *string `json:"reason"`
+	OK          bool   `json:"ok"`
+	From        string `json:"from"`
+	To          string `json:"to"`
+	Events      int64  `json:"events"`
+	Checkpoints int64  `json:"checkpoints"`
+	// UnsignedHours are hours with no checkpoint yet; they are not a failure.
+	UnsignedHours int64   `json:"unsignedHours"`
+	FirstBadSeq   *int64  `json:"firstBadSeq"`
+	Reason        *string `json:"reason"`
 }
 
 func auditVerifyCmd() *cobra.Command {
@@ -66,7 +68,10 @@ func auditVerifyCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "verify",
 		Short: "Check the audit log's hash chain and signed checkpoints",
-		Args:  cobra.NoArgs,
+		Long: `Checks one window of the log, up to 31 days; with no --from and --to it is the last
+day. The gateway widens the window to whole UTC hours and reports the window it
+checked. A gateway with no signing keys answers 'not configured' (exit 73).`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			q, err := filter.query(nil)
 			if err != nil {
@@ -90,6 +95,9 @@ func auditVerifyCmd() *cobra.Command {
 				printRaw(out, raw)
 			} else if res.OK {
 				fmt.Fprintf(out, "Audit log verified: %d events, %d checkpoints, %s to %s\n", res.Events, res.Checkpoints, textsafe.Clean(res.From), textsafe.Clean(res.To))
+				if res.UnsignedHours > 0 {
+					fmt.Fprintf(out, "%d hour(s) have no signed checkpoint yet; their events chain correctly but are not signed.\n", res.UnsignedHours)
+				}
 			} else {
 				fmt.Fprintf(out, "Audit log did NOT verify (%s to %s)\n", textsafe.Clean(res.From), textsafe.Clean(res.To))
 			}

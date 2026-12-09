@@ -37,6 +37,11 @@ type Identity struct {
 	JWKSFetched time.Time       `json:"jwks_fetched_at"`
 	// KeyValidity is how long a key lives; rotation starts a third before.
 	KeyValidity time.Duration `json:"key_validity"`
+	// Pending is the key a rotation sent to the gateway whose answer was never
+	// seen. It is written to disk before the request leaves, so a crash or a
+	// timeout cannot lose a key the gateway may already hold; the next
+	// rotation first finds out whether the gateway took it.
+	Pending *AgentKey `json:"-"`
 }
 
 type keyFile struct {
@@ -50,7 +55,8 @@ type keyFile struct {
 type identityFile struct {
 	Version int `json:"version"`
 	Identity
-	KeyFiles []keyFile `json:"keys"`
+	KeyFiles   []keyFile `json:"keys"`
+	PendingKey *keyFile  `json:"pending_key,omitempty"`
 }
 
 // Current is the key the agent signs with and receives on.
@@ -157,6 +163,13 @@ func (id *Identity) Save(stateDir string) error {
 		}
 		f.KeyFiles = append(f.KeyFiles, kf)
 	}
+	if id.Pending != nil {
+		kf, err := id.Pending.file()
+		if err != nil {
+			return err
+		}
+		f.PendingKey = &kf
+	}
 	raw, err := json.MarshalIndent(f, "", "  ")
 	if err != nil {
 		return err
@@ -221,6 +234,13 @@ func LoadIdentity(stateDir string) (*Identity, error) {
 			return nil, err
 		}
 		id.Keys = append(id.Keys, k)
+	}
+	if f.PendingKey != nil {
+		k, err := f.PendingKey.key()
+		if err != nil {
+			return nil, err
+		}
+		id.Pending = &k
 	}
 	return &id, nil
 }

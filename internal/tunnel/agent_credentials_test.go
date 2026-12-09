@@ -234,3 +234,107 @@ func TestAgentStopsWhenItsKeyIsPastExpiry(t *testing.T) {
 		t.Fatal("the agent kept reconnecting with an expired key")
 	}
 }
+
+// lostAnswer sends a request through and fails it afterwards, as a timeout
+// after the gateway has acted would.
+type lostAnswer struct{ path string }
+
+func (l lostAnswer) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := http.DefaultTransport.RoundTrip(r)
+	if err == nil && r.URL.Path == l.path {
+		resp.Body.Close()
+		return nil, errors.New("the answer never arrived")
+	}
+	return resp, err
+}
+
+func rotationFixture(t *testing.T) (*fakeApp, *Identity, string, time.Time) {
+	t.Helper()
+	app := newFakeApp(t)
+	now := time.Now()
+	old, _ := GenerateKey(now.Add(-21*24*time.Hour), 30*24*time.Hour)
+	app.key = old
+	dir := t.TempDir()
+	id := &Identity{AgentID: "nag_1", NetworkID: "net_1", AppURL: app.srv.URL, Keys: []AgentKey{old}, KeyValidity: 30 * 24 * time.Hour}
+	if err := id.Save(dir); err != nil {
+		t.Fatal(err)
+	}
+	return app, id, dir, now
+}
+
+func TestRotateKeys_AKeyTheGatewayTookButNeverAnsweredForIsFoundAgain(t *testing.T) {
+	app, id, dir, now := rotationFixture(t)
+	old := id.Current()
+	lossy := &http.Client{Transport: lostAnswer{path: "/api/networks/agents/rotate"}}
+	if err := RotateKeys(t.Context(), lossy, id, dir, now); err == nil {
+		t.Fatal("the lost answer was not an error")
+	}
+	if id.Pending == nil || id.Current().KID() != old.KID() {
+		t.Fatal("the key that was sent is not kept as pending")
+	}
+	// A restart reads the pending key from disk.
+	reloaded, err := LoadIdentity(dir)
+	if err != nil || reloaded.Pending == nil || reloaded.Pending.KID() != id.Pending.KID() {
+		t.Fatalf("pending key after a restart: %v %v", reloaded, err)
+	}
+	// The gateway had in fact taken it.
+	app.mu.Lock()
+	app.key = *id.Pending
+	rotations := len(app.rotated)
+	app.mu.Unlock()
+	if err := RotateKeys(t.Context(), http.DefaultClient, reloaded, dir, now); err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.Pending != nil || reloaded.Current().KID() == old.KID() || reloaded.Keys[1].RetiredAt == nil {
+		t.Errorf("the pending key was not made current: %+v", reloaded.Keys)
+	}
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	if len(app.rotated) != rotations {
+		t.Error("a second rotation was requested instead of settling the first")
+	}
+	if saved, err := LoadIdentity(dir); err != nil || saved.Pending != nil || saved.Current().KID() != reloaded.Current().KID() {
+		t.Errorf("saved identity: %v %v", saved, err)
+	}
+}
+
+func TestRotateKeys_AKeyTheGatewayNeverSawIsDroppedAndRotationGoesOn(t *testing.T) {
+	_, id, dir, now := rotationFixture(t)
+	old := id.Current()
+	lost := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/api/networks/agents/rotate" {
+			return nil, errors.New("the request never left")
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	if err := RotateKeys(t.Context(), lost, id, dir, now); err == nil || id.Pending == nil {
+		t.Fatalf("err = %v, pending = %v", err, id.Pending)
+	}
+	if err := RotateKeys(t.Context(), http.DefaultClient, id, dir, now); err != nil {
+		t.Fatal(err)
+	}
+	if id.Pending != nil || id.Current().KID() == old.KID() {
+		t.Error("the rotation did not complete after dropping the key the gateway never saw")
+	}
+}
+
+func TestRotateKeys_ARefusedRotationLeavesNothingPending(t *testing.T) {
+	app, id, dir, now := rotationFixture(t)
+	other, _ := GenerateKey(now, time.Hour)
+	app.mu.Lock()
+	app.key = other
+	app.mu.Unlock()
+	if err := RotateKeys(t.Context(), http.DefaultClient, id, dir, now); err == nil {
+		t.Fatal("a rotation signed with a key the gateway does not know succeeded")
+	}
+	if id.Pending != nil {
+		t.Error("a refused rotation left a pending key")
+	}
+	if saved, _ := LoadIdentity(dir); saved == nil || saved.Pending != nil {
+		t.Error("a refused rotation left a pending key on disk")
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

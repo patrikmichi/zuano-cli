@@ -522,7 +522,7 @@ func (a *Agent) maintain(ctx context.Context) {
 	go a.autoUpdateLoop(ctx)
 	check := func(force bool) {
 		id := a.identity()
-		if force || id.NeedsRotation(a.now()) {
+		if force || id.NeedsRotation(a.now()) || a.hasPendingKey() {
 			if err := a.rotate(ctx); err != nil {
 				a.log.Event("warn", "rotation_failed", map[string]any{"error": err.Error()})
 			}
@@ -551,6 +551,13 @@ func (a *Agent) maintain(ctx context.Context) {
 	}
 }
 
+// hasPendingKey reports a rotation whose outcome is still unknown.
+func (a *Agent) hasPendingKey() bool {
+	a.idMu.RLock()
+	defer a.idMu.RUnlock()
+	return a.id.Pending != nil
+}
+
 func (a *Agent) rotate(ctx context.Context) error {
 	a.idMu.Lock()
 	cp := *a.id
@@ -559,10 +566,13 @@ func (a *Agent) rotate(ctx context.Context) error {
 	err := RotateKeys(ctx, a.opts.HTTP, &cp, a.stateDir(), a.now())
 	// A failed save leaves the gateway on the new key, so the old one must not sign again.
 	if err != nil && cp.Current().KID() == a.identity().Current().KID() {
+		a.idMu.Lock()
+		a.id.Pending = cp.Pending
+		a.idMu.Unlock()
 		return err
 	}
 	a.idMu.Lock()
-	a.id.Keys = cp.Keys
+	a.id.Keys, a.id.Pending = cp.Keys, cp.Pending
 	a.idMu.Unlock()
 	if err != nil {
 		a.log.Event("error", "identity_save_failed", map[string]any{"error": err.Error()})

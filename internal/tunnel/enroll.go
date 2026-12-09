@@ -250,12 +250,46 @@ type rotateChallenge struct {
 	Nonce []byte `json:"nonce"`
 }
 
+// settlePending finds out whether a rotation whose answer was lost reached the
+// gateway: the key it sent either signs a request the gateway accepts, and
+// becomes the current key, or is refused, and is dropped. A network failure
+// leaves it for the next attempt. promoted reports the first case.
+func (id *Identity) settlePending(ctx context.Context, c *http.Client, app, stateDir string, now time.Time) (promoted bool, err error) {
+	if id.Pending == nil {
+		return false, nil
+	}
+	token, err := MintJWT(*id.Pending, id.AgentID, app, id.NetworkID, now)
+	if err != nil {
+		return false, err
+	}
+	var hints struct {
+		Targets []string `json:"targets"`
+	}
+	probe := appRequest(ctx, c, http.MethodGet, app+"/api/networks/agents/config-hints", token, nil, &hints)
+	var refused *AppError
+	switch {
+	case probe == nil:
+		id.Rotate(*id.Pending, now)
+		id.Pending = nil
+		return true, id.Save(stateDir)
+	case errors.As(probe, &refused) && (refused.Status == http.StatusUnauthorized || refused.Status == http.StatusForbidden):
+		id.Pending = nil
+		return false, id.Save(stateDir)
+	}
+	return false, probe
+}
+
 // RotateKeys replaces the agent's keys: it fetches a server nonce and sends the
 // new public keys signed with the old identity key. The old key keeps working
-// for a day.
+// for a day. The new key is saved as pending before the request is sent, so an
+// answer that never arrives cannot lose a key the gateway has already taken;
+// the next call settles it first.
 func RotateKeys(ctx context.Context, c *http.Client, id *Identity, stateDir string, now time.Time) error {
 	app, err := checkAppURL(id.AppURL)
 	if err != nil {
+		return err
+	}
+	if promoted, err := id.settlePending(ctx, c, app.String(), stateDir, now); err != nil || promoted {
 		return err
 	}
 	old, err := id.SigningKey(now)
@@ -290,13 +324,24 @@ func RotateKeys(ctx context.Context, c *http.Client, id *Identity, stateDir stri
 	if token, err = MintJWT(old, id.AgentID, app.String(), id.NetworkID, now); err != nil {
 		return err
 	}
+	id.Pending = &next
+	// A pending key that cannot be saved is still sent: the rotation then
+	// behaves as it did before pending keys, and the in-memory identity
+	// switches when the gateway answers.
+	_ = id.Save(stateDir)
 	if err := appRequest(ctx, c, http.MethodPost, app.String()+"/api/networks/agents/rotate", token, body, &res); err != nil {
+		var refused *AppError
+		if errors.As(err, &refused) && refused.Status >= 400 && refused.Status < 500 && refused.Status != http.StatusRequestTimeout && refused.Status != http.StatusTooManyRequests {
+			id.Pending = nil
+			_ = id.Save(stateDir)
+		}
 		return err
 	}
 	if !res.KeyNotAfter.IsZero() {
 		next.NotAfter = res.KeyNotAfter
 	}
 	id.Rotate(next, now)
+	id.Pending = nil
 	return id.Save(stateDir)
 }
 

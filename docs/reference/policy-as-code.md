@@ -10,16 +10,21 @@ dashboard or from a file, is a numbered **release** that can be rolled back.
 
 | Command | Gateway | Request |
 |---|---|---|
-| `zuano policy init [--dir D] [--ci github\|gitlab] [--from-live]` | with `--from-live` | `GET /api/policy/document?format=yaml` |
+| `zuano policy init [--dir D] [--ci github\|gitlab] [--from-live]` | with `--from-live` | `GET /api/v1/policy/document` (writes each file; never overwrites) |
 | `zuano policy fmt [--check]` | no | local |
-| `zuano policy validate [--offline]` | optional | local schema check, then `POST /api/policy/validate` |
-| `zuano policy export [--format yaml\|json]` | yes | `GET /api/policy/document` |
-| `zuano policy plan [--format table\|markdown\|json] [--out F] [--fail-on-loosening] [--detailed-exitcode]` | yes | `POST /api/policy/plan` |
-| `zuano policy apply [--wait SECONDS] [--resume ID] [--auto-approve]` | yes | `POST /api/policy/apply`, `GET /api/policy/pending/{id}` |
-| `zuano policy status`, `diff --live` | yes | `GET /api/policy/status`, `/releases/{id}/diff?against=live` |
-| `zuano policy releases [list]`, `show <id>`, `diff <a> <b>` | yes | `GET /api/policy/releases[/{id}[/diff]]` |
-| `zuano policy rollback <id> [--yes]`, `freeze [--yes]` | yes | `POST /api/policy/releases/{id}/rollback`, `/api/policy/freeze` |
-| `zuano policy explain <service> <tool>` | yes | `GET /api/admin/risk-policy/preview`; also prints the file and line of the deciding rule |
+| `zuano policy validate [--offline]` | optional | local schema check, then `POST /api/v1/policy/validate` |
+| `zuano policy export [--format yaml\|json]` | yes | `GET /api/v1/policy/document` |
+| `zuano policy plan [--format table\|markdown\|json] [--out F] [--fail-on-loosening] [--detailed-exitcode]` | yes | `POST /api/v1/policy/plan` |
+| `zuano policy apply [--wait SECONDS] [--resume ID] [--auto-approve]` | yes | `POST /api/v1/policy/releases`, `GET /api/v1/policy/pending/{id}` |
+| `zuano policy status` | yes | `GET /api/v1/policy/status` |
+| `zuano policy releases [list]`, `show <id>` | yes | `GET /api/v1/policy/releases[/{id}]` |
+| `zuano policy rollback <id> [--yes]`, `freeze [--yes]` | yes | `POST /api/v1/policy/releases/{id}/rollback`, `/api/v1/policy/freeze` |
+
+The gateway serves `validate`, `plan`, `apply` (with `--resume`) and `freeze` to
+a CI job's policy token. It serves `export`, `init --from-live`, `status`,
+`releases` and `rollback` only to a signed-in browser session and refuses a
+token with `browser_session_required`; those commands then say to use the
+dashboard.
 
 `--dir` (default `zuano`) is the directory of policy files. The shapes are in
 [gateway-contracts.md](gateway-contracts.md).

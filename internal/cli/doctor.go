@@ -194,7 +194,7 @@ func doctorPasskeys(ctx context.Context, c *client.Client, add func(string, bool
 	var list struct {
 		Passkeys []json.RawMessage `json:"passkeys"`
 	}
-	if _, err := gatewayJSON(ctx, c, http.MethodGet, "/api/me/passkeys", nil, &list); err != nil {
+	if _, err := gatewayJSON(ctx, c, http.MethodGet, "/api/v1/passkeys", nil, &list); err != nil {
 		add("passkeys", true, "could not read the passkey list (browser sessions only on some gateways)")
 		return
 	}

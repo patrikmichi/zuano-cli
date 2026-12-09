@@ -92,25 +92,28 @@ func TestPublishSendsTheScopeOfASkill(t *testing.T) {
 }
 
 func TestSkillListPersonalAndPromote(t *testing.T) {
-	gw := a2aGateway(t, routeFns{
-		"GET /api/marketplace/skills":                    jsonReply(200, `{"skills":[{"id":"res_p1","slug":"mine","name":"My skill","version":"1.0.0","sizeBytes":2048,"promotion":{"state":"pending_review"}},{"id":"res_p2","name":"Other","version":"0.1.0","sizeBytes":12}]}`),
-		"POST /api/marketplace/resources/res_p1/promote": jsonReply(202, `{"versionId":"ver_9","state":"pending_review","reviewUrl":"/marketplace/review/ver_9"}`),
-		"POST /api/marketplace/resources/res_p2/promote": jsonReply(402, `{"error":"plan_required","feature":"marketplace.publish_private","message":"Publishing to the organisation needs the Pro plan."}`),
+	a2aGateway(t, routeFns{
+		"GET /api/catalog": jsonReply(200, `{"resources":[{"resource":{"id":"res_p1","slug":"mine","name":"My skill","scope":"personal"},"currentVersion":{"semver":"1.0.0"}},{"resource":{"id":"res_p2","name":"Other","scope":"personal"},"currentVersion":null},{"resource":{"id":"res_o1","name":"Shared","scope":"org"},"currentVersion":{"semver":"3.0.0"}}]}`),
+		"POST /api/marketplace/skills/res_p1/promote": jsonReply(202, `{"promotion":{"resourceId":"res_p1","versionId":"ver_9","finalState":"pending_review","underReview":true,"derivedFrom":null}}`),
+		"POST /api/marketplace/skills/res_p2/promote": jsonReply(402, `{"error":"plan_required","feature":"marketplace.publish_private","message":"Publishing to the organisation needs the Pro plan."}`),
 	})
 	out, err := runCommand(t, SkillListCmd(), "--personal")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"res_p1", "My skill", "2.0 KiB", "pending_review", "12 B", "zuano sync"} {
+	for _, want := range []string{"res_p1", "My skill", "1.0.0", "res_p2", "draft", "zuano sync"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("list lacks %q:\n%s", want, out)
 		}
 	}
-	if out, err := runCommand(t, SkillListCmd(), "--personal", "--json"); err != nil || !strings.Contains(out, `"skills"`) {
+	if strings.Contains(out, "Shared") {
+		t.Errorf("an organisation skill is listed as personal:\n%s", out)
+	}
+	if out, err := runCommand(t, SkillListCmd(), "--personal", "--json"); err != nil || !strings.Contains(out, `"resources"`) {
 		t.Errorf("--json: %v", err)
 	}
 	out, err = runCommand(t, SkillPromoteCmd(), "res_p1")
-	if err != nil || !strings.Contains(out, "Submitted res_p1 to your organisation (pending_review)") || !strings.Contains(out, gw.URL+"/marketplace/review/ver_9") {
+	if err != nil || !strings.Contains(out, "Submitted res_p1 to your organisation (pending_review)") {
 		t.Errorf("promote: %v\n%s", err, out)
 	}
 	if _, err := runCommand(t, SkillPromoteCmd(), "res_p2"); exitCodeOf(err) != client.ExitPlanRequired {
@@ -125,7 +128,7 @@ func TestSkillListPersonalAndPromote(t *testing.T) {
 }
 
 func TestSkillListPersonalWhenThereAreNone(t *testing.T) {
-	a2aGateway(t, routeFns{"GET /api/marketplace/skills": jsonReply(200, `{"skills":[]}`)})
+	a2aGateway(t, routeFns{"GET /api/catalog": jsonReply(200, `{"resources":[]}`)})
 	if out, err := runCommand(t, SkillListCmd(), "--personal"); err != nil || !strings.Contains(out, "No personal skills") {
 		t.Errorf("empty: %v %q", err, out)
 	}

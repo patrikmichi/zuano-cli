@@ -12,6 +12,7 @@ import (
 
 type gatewayRoute struct {
 	method  string
+	path    string
 	pattern *regexp.Regexp
 }
 
@@ -29,7 +30,7 @@ func gatewayRoutes(t *testing.T) []gatewayRoute {
 		expr := regexp.QuoteMeta(path)
 		expr = strings.ReplaceAll(expr, `\{\*\}`, `.+`)
 		expr = strings.ReplaceAll(expr, `\{\}`, `[^/]+`)
-		routes = append(routes, gatewayRoute{method, regexp.MustCompile("^" + expr + "$")})
+		routes = append(routes, gatewayRoute{method, path, regexp.MustCompile("^" + expr + "$")})
 	}
 	return routes
 }
@@ -116,4 +117,34 @@ func TestCallRefusesAServiceNameThatIsNotOneRouteSegment(t *testing.T) {
 	if len(ps.hits) != 0 {
 		t.Errorf("requests reached the gateway: %v", ps.hits)
 	}
+}
+
+// dynamicPart stands in a path for a part the code computes.
+const dynamicPart = "\x00"
+
+// matches reports whether a path the CLI builds can be this route. A computed
+// part matches any text within its segment. With prefix set the path may stop
+// before the route's last segment, as a base shared by several calls does.
+func (r gatewayRoute) matches(path string, prefix bool) bool {
+	want := strings.Split(strings.Trim(r.path, "/"), "/")
+	have := strings.Split(strings.Trim(path, "/"), "/")
+	if len(have) > len(want) && !(len(want) > 0 && want[len(want)-1] == "{*}") {
+		return false
+	}
+	if len(have) < len(want) && !prefix {
+		return false
+	}
+	for i, h := range have {
+		if want[min(i, len(want)-1)] == "{*}" {
+			return true
+		}
+		w := want[i]
+		if w == "{}" {
+			continue
+		}
+		if !regexp.MustCompile("^" + strings.ReplaceAll(regexp.QuoteMeta(h), regexp.QuoteMeta(dynamicPart), ".*") + "$").MatchString(w) {
+			return false
+		}
+	}
+	return true
 }

@@ -98,6 +98,12 @@ func policyFailure(w io.Writer, r gatewayReply) error {
 		return invalidPolicy(w, diags)
 	case "policy_conflict":
 		return &ExitError{Code: exitPolicyConflict, Msg: fmt.Sprintf("the live policy changed since the plan was made: run `%s` again", brand.Cmd("policy plan"))}
+	case "browser_session_required":
+		return errBrowserSessionOnly
+	case "policy_pending_expired":
+		return &ExitError{Code: exitExpired, Msg: "the approval expired; apply again"}
+	case "policy_pending_decided":
+		return &ExitError{Code: exitPolicyConflict, Msg: "an administrator already decided this change"}
 	case "policy_managed_in_git":
 		return &ExitError{Code: exitPolicyManaged, Msg: "the policy is managed in Git: change it by pull request, or use break-glass in the dashboard"}
 	}
@@ -108,7 +114,7 @@ func policyFailure(w io.Writer, r gatewayReply) error {
 func PolicyCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "policy",
-		Short: "Manage the organisation's policy as files, and explain what it does with a call",
+		Short: "Manage the organisation's policy as files",
 		Long: `The organisation's risk policy, grants, groups, approval settings, agent rules
 and security settings can be kept as YAML files in a Git repository: reviewed
 as a pull request, checked with 'plan' and applied with 'apply'. Every change,
@@ -129,8 +135,8 @@ exit status
   41  the live policy changed since the plan: plan again
   42  the policy is managed in Git; change it by pull request`,
 	}
-	cmd.AddCommand(policyExplainCmd(), policyInitCmd(), policyFmtCmd(), policyValidateCmd(), policyExportCmd(), policyPlanCmd(), policyApplyCmd(),
-		policyStatusCmd(), policyDiffCmd(), policyReleasesCmd(), policyRollbackCmd(), policyFreezeCmd())
+	cmd.AddCommand(policyInitCmd(), policyFmtCmd(), policyValidateCmd(), policyExportCmd(), policyPlanCmd(), policyApplyCmd(),
+		policyStatusCmd(), policyReleasesCmd(), policyRollbackCmd(), policyFreezeCmd())
 	return cmd
 }
 
@@ -146,7 +152,7 @@ func policyInitCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out := cmd.OutOrStdout()
 			path := filepath.Join(d.dir, "policy.yaml")
-			if _, err := os.Stat(path); err == nil {
+			if _, err := os.Stat(path); err == nil && !fromLive {
 				return fmt.Errorf("%s already exists; nothing was written", textsafe.Clean(path))
 			}
 			header := ""
@@ -154,27 +160,39 @@ func policyInitCmd() *cobra.Command {
 				header = "# yaml-language-server: $schema=" + strings.TrimRight(gw, "/") + "/schemas/policy/v1.json\n"
 			}
 			content := header + "version: 1\norg: my-org   # your organisation's slug\n"
+			var live []policyfile.File
 			if fromLive {
 				c, err := policyClient(cmd.Context(), f.gatewayURL)
 				if err != nil {
 					return err
 				}
-				r, err := gatewayExchange(cmd.Context(), c, http.MethodGet, "/api/policy/document?format=yaml", nil, nil)
-				if err != nil {
+				if live, err = fetchPolicyFiles(cmd, c); err != nil {
 					return err
 				}
-				if !r.ok() {
-					return r.failure()
+				if err := checkPolicyFilesFree(d.dir, live); err != nil {
+					return err
 				}
-				content = header + string(r.Body)
 			}
 			if err := os.MkdirAll(d.dir, 0o755); err != nil {
 				return err
 			}
-			if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-				return err
+			if fromLive {
+				for _, file := range live {
+					target := filepath.Join(d.dir, filepath.FromSlash(file.Path))
+					if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+						return err
+					}
+					if err := os.WriteFile(target, []byte(file.Content), 0o644); err != nil {
+						return err
+					}
+					fmt.Fprintf(out, "Wrote %s.\n", textsafe.Clean(target))
+				}
+			} else {
+				if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+					return err
+				}
+				fmt.Fprintf(out, "Wrote %s.\n", textsafe.Clean(path))
 			}
-			fmt.Fprintf(out, "Wrote %s.\n", textsafe.Clean(path))
 			if ci != "" {
 				name, body, err := policyfile.CI(ci, d.dir)
 				if err != nil {
@@ -272,7 +290,7 @@ func policyValidateCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			r, err := gatewayExchange(cmd.Context(), c, http.MethodPost, "/api/policy/validate", map[string]any{"files": doc.Files}, nil)
+			r, err := gatewayExchange(cmd.Context(), c, http.MethodPost, "/api/v1/policy/validate", map[string]any{"files": doc.Files}, nil)
 			if err != nil {
 				return err
 			}
@@ -290,12 +308,39 @@ func policyValidateCmd() *cobra.Command {
 	return cmd
 }
 
+// fetchPolicyFiles reads the live policy as the files it was applied from.
+func fetchPolicyFiles(cmd *cobra.Command, c *client.Client) ([]policyfile.File, error) {
+	var doc struct {
+		Files []policyfile.File `json:"files"`
+	}
+	if _, err := gatewayJSON(cmd.Context(), c, http.MethodGet, "/api/v1/policy/document", nil, &doc); err != nil {
+		return nil, policyRouteError(err)
+	}
+	for _, f := range doc.Files {
+		if !filepath.IsLocal(filepath.FromSlash(f.Path)) {
+			return nil, fmt.Errorf("the gateway named a policy file outside the directory: %s", textsafe.Clean(f.Path))
+		}
+	}
+	return doc.Files, nil
+}
+
+// checkPolicyFilesFree refuses to overwrite a file the directory already has.
+func checkPolicyFilesFree(dir string, files []policyfile.File) error {
+	for _, f := range files {
+		target := filepath.Join(dir, filepath.FromSlash(f.Path))
+		if _, err := os.Stat(target); err == nil {
+			return fmt.Errorf("%s already exists; nothing was written", textsafe.Clean(target))
+		}
+	}
+	return nil
+}
+
 func policyExportCmd() *cobra.Command {
 	var f approvalFlags
 	var format string
 	cmd := &cobra.Command{
 		Use:   "export",
-		Short: "Print the live policy as a document",
+		Short: "Print the live policy as the files it consists of",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if format != "yaml" && format != "json" {
@@ -305,39 +350,115 @@ func policyExportCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			r, err := gatewayExchange(cmd.Context(), c, http.MethodGet, "/api/policy/document?format="+format, nil, nil)
+			var doc struct {
+				Files []policyfile.File `json:"files"`
+			}
+			raw, err := gatewayJSON(cmd.Context(), c, http.MethodGet, "/api/v1/policy/document", nil, &doc)
 			if err != nil {
-				return err
+				return policyRouteError(err)
 			}
-			if !r.ok() {
-				return r.failure()
+			out := cmd.OutOrStdout()
+			if format == "json" {
+				printRaw(out, raw)
+				return nil
 			}
-			_, err = cmd.OutOrStdout().Write(r.Body)
-			return err
+			for _, file := range doc.Files {
+				fmt.Fprintf(out, "# file: %s\n%s", textsafe.Clean(file.Path), file.Content)
+				if !strings.HasSuffix(file.Content, "\n") {
+					fmt.Fprintln(out)
+				}
+			}
+			return nil
 		},
 	}
 	f.bind(cmd, "Unused")
 	_ = cmd.Flags().MarkHidden("json")
-	cmd.Flags().StringVar(&format, "format", "yaml", "yaml or json")
+	cmd.Flags().StringVar(&format, "format", "yaml", "yaml (each file under a header) or json")
 	return cmd
 }
 
-// requestPlan sends the files for a plan and decodes the answer.
+// errBrowserSessionOnly is the refusal of the policy routes the gateway serves
+// only to a signed-in dashboard session.
+var errBrowserSessionOnly = &ExitError{Code: 1, Msg: "the gateway accepts this only from a signed-in browser session: use the dashboard under Admin, Policies"}
+
+// policyRouteError names a browser-session refusal the way every policy
+// command does; any other error passes through.
+func policyRouteError(err error) error {
+	var refusal *gatewayRefusal
+	if errors.As(err, &refusal) && refusal.Code == "browser_session_required" {
+		return errBrowserSessionOnly
+	}
+	return err
+}
+
+// gatewayPlan is a plan as POST /api/v1/policy/plan answers it.
+type gatewayPlan struct {
+	ID   string `json:"id"`
+	Plan struct {
+		BaseReleaseID  *string `json:"baseReleaseId"`
+		Classification string  `json:"classification"`
+		Changes        []struct {
+			Path   string          `json:"path"`
+			Kind   string          `json:"kind"`
+			File   string          `json:"file"`
+			Line   int             `json:"line"`
+			Before json.RawMessage `json:"before"`
+			After  json.RawMessage `json:"after"`
+		} `json:"changes"`
+		Loosening []struct {
+			Path string `json:"path"`
+		} `json:"loosening"`
+		Decisions []struct {
+			Service    string `json:"service"`
+			Risk       string `json:"risk"`
+			Before     string `json:"before"`
+			After      string `json:"after"`
+			Direction  string `json:"direction"`
+			Identities int    `json:"identities"`
+		} `json:"decisions"`
+	} `json:"plan"`
+}
+
+func (g gatewayPlan) toPlan() policyfile.Plan {
+	p := policyfile.Plan{ID: g.ID, Classification: g.Plan.Classification}
+	if g.Plan.BaseReleaseID != nil {
+		p.ParentID = *g.Plan.BaseReleaseID
+	}
+	absent := func(raw json.RawMessage) bool { return len(raw) == 0 || string(raw) == "null" }
+	for _, c := range g.Plan.Changes {
+		op := "changed"
+		switch {
+		case absent(c.Before) && !absent(c.After):
+			op = "added"
+		case !absent(c.Before) && absent(c.After):
+			op = "removed"
+		}
+		p.Changes = append(p.Changes, policyfile.Change{Op: op, Kind: c.Kind, Path: c.Path, File: c.File, Line: c.Line})
+	}
+	for _, l := range g.Plan.Loosening {
+		p.Loosening = append(p.Loosening, l.Path)
+	}
+	for _, d := range g.Plan.Decisions {
+		p.Impact = append(p.Impact, policyfile.Impact{Service: d.Service, Risk: d.Risk, From: d.Before, To: d.After, Identities: d.Identities, Loosening: d.Direction == "loosening"})
+	}
+	return p
+}
+
+// requestPlan sends the files for a plan against the live policy and decodes
+// the answer.
 func requestPlan(cmd *cobra.Command, c *client.Client, doc *policyfile.Doc) (policyfile.Plan, []byte, error) {
-	r, err := gatewayExchange(cmd.Context(), c, http.MethodPost, "/api/policy/plan", map[string]any{"files": doc.Files, "base": "live"}, nil)
+	r, err := gatewayExchange(cmd.Context(), c, http.MethodPost, "/api/v1/policy/plan", map[string]any{"files": doc.Files}, nil)
 	if err != nil {
 		return policyfile.Plan{}, nil, err
 	}
 	if !r.ok() {
 		return policyfile.Plan{}, nil, policyFailure(cmd.ErrOrStderr(), r)
 	}
-	var res struct {
-		Plan policyfile.Plan `json:"plan"`
-	}
-	if err := json.Unmarshal(r.Body, &res); err != nil || res.Plan.ID == "" {
+	var res gatewayPlan
+	if err := json.Unmarshal(r.Body, &res); err != nil || res.ID == "" {
 		return policyfile.Plan{}, nil, errors.New("the gateway's plan could not be read")
 	}
-	return res.Plan, r.Body, nil
+	return res.toPlan(), r.Body, nil
 }
 
 func policyPlanCmd() *cobra.Command {
@@ -454,14 +575,18 @@ out, apply exits 12 and 'apply --resume <id>' completes it later.`,
 					return err
 				}
 			}
-			r, err := gatewayExchange(cmd.Context(), c, http.MethodPost, "/api/policy/apply", map[string]any{"files": doc.Files, "expectedParentId": plan.ParentID, "planId": plan.ID}, nil)
+			var parent any
+			if plan.ParentID != "" {
+				parent = plan.ParentID
+			}
+			r, err := gatewayExchange(cmd.Context(), c, http.MethodPost, "/api/v1/policy/releases", map[string]any{"files": doc.Files, "expectedParentId": parent}, nil)
 			if err != nil {
 				return err
 			}
 			switch {
 			case r.Status == http.StatusAccepted:
 				var held struct {
-					ID  string `json:"pending_apply_id"`
+					ID  string `json:"pendingApplyId"`
 					URL string `json:"url"`
 				}
 				if err := json.Unmarshal(r.Body, &held); err != nil || held.ID == "" {
@@ -476,11 +601,16 @@ out, apply exits 12 and 'apply --resume <id>' completes it later.`,
 				return policyFailure(cmd.ErrOrStderr(), r)
 			}
 			var res struct {
+				Changed bool `json:"changed"`
 				Release struct {
 					ID string `json:"id"`
 				} `json:"release"`
 			}
 			_ = json.Unmarshal(r.Body, &res)
+			if !res.Changed {
+				fmt.Fprintln(out, "No changes. The live policy matches these files.")
+				return nil
+			}
 			fmt.Fprintf(out, "Applied as release %s.\n", textsafe.Clean(res.Release.ID))
 			return nil
 		},
@@ -500,22 +630,22 @@ func waitPending(cmd *cobra.Command, c *client.Client, id string, total time.Dur
 	deadline := time.Now().Add(total)
 	for {
 		var doc struct {
-			Pending struct {
-				Status    string `json:"status"`
-				ReleaseID string `json:"releaseId"`
-			} `json:"pending"`
+			Status    string `json:"status"`
+			ReleaseID string `json:"releaseId"`
 		}
-		if _, err := gatewayJSON(cmd.Context(), c, http.MethodGet, "/api/policy/pending/"+url.PathEscape(id), nil, &doc); err != nil {
+		if _, err := gatewayJSON(cmd.Context(), c, http.MethodGet, "/api/v1/policy/pending/"+url.PathEscape(id), nil, &doc); err != nil {
 			return err
 		}
-		switch doc.Pending.Status {
+		switch doc.Status {
 		case "approved", "applied":
-			fmt.Fprintf(out, "Approved and applied as release %s.\n", textsafe.Clean(doc.Pending.ReleaseID))
+			fmt.Fprintf(out, "Approved and applied as release %s.\n", textsafe.Clean(doc.ReleaseID))
 			return nil
 		case "denied":
 			return &ExitError{Code: exitDenied, Msg: "an administrator denied this policy change"}
 		case "expired":
 			return &ExitError{Code: exitExpired, Msg: "the approval expired; apply again"}
+		case "superseded":
+			return &ExitError{Code: exitPolicyConflict, Msg: fmt.Sprintf("the live policy changed while this waited: run `%s` again", brand.Cmd("policy plan"))}
 		}
 		if !time.Now().Before(deadline) {
 			return &ExitError{Code: exitPending, Msg: fmt.Sprintf("still waiting for approval; complete it with `%s`", brand.Cmd("policy apply --resume "+id+" --wait 600"))}
@@ -530,31 +660,37 @@ func waitPending(cmd *cobra.Command, c *client.Client, id string, total time.Dur
 
 type policyStatus struct {
 	Management    string `json:"management"`
-	Repo          string `json:"repo"`
-	Branch        string `json:"branch"`
-	ActiveRelease struct {
+	ActiveRelease *struct {
 		ID        string `json:"id"`
+		Seq       int    `json:"seq"`
 		Source    string `json:"source"`
-		AppliedAt string `json:"appliedAt"`
-		Commit    string `json:"commit"`
+		CreatedAt string `json:"createdAt"`
 	} `json:"activeRelease"`
-	Drift *struct {
-		Kind    string `json:"kind"`
-		Message string `json:"message"`
-	} `json:"drift"`
+	Repo *struct {
+		Host   string `json:"host"`
+		Repo   string `json:"repo"`
+		Branch string `json:"branch"`
+	} `json:"repo"`
 	BreakGlass *struct {
-		Actor     string `json:"actor"`
-		Reason    string `json:"reason"`
-		ExpiresAt string `json:"expiresAt"`
+		Until  string  `json:"until"`
+		By     *string `json:"by"`
+		Reason *string `json:"reason"`
 	} `json:"breakGlass"`
-}
-
-func fetchPolicyStatus(cmd *cobra.Command, c *client.Client) (policyStatus, []byte, error) {
-	var doc struct {
-		Status policyStatus `json:"status"`
-	}
-	raw, err := gatewayJSON(cmd.Context(), c, http.MethodGet, "/api/policy/status", nil, &doc)
-	return doc.Status, raw, err
+	Drift struct {
+		Live *struct {
+			Source string `json:"source"`
+			Actor  string `json:"actor"`
+			At     string `json:"at"`
+		} `json:"live"`
+		Repo *struct {
+			Status string `json:"status"`
+			Reason string `json:"reason"`
+		} `json:"repo"`
+		Integrity *struct {
+			Sections []string `json:"sections"`
+		} `json:"integrity"`
+	} `json:"drift"`
+	PendingApplies int `json:"pendingApplies"`
 }
 
 func policyStatusCmd() *cobra.Command {
@@ -568,9 +704,10 @@ func policyStatusCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			s, raw, err := fetchPolicyStatus(cmd, c)
+			var s policyStatus
+			raw, err := gatewayJSON(cmd.Context(), c, http.MethodGet, "/api/v1/policy/status", nil, &s)
 			if err != nil {
-				return err
+				return policyRouteError(err)
 			}
 			out := cmd.OutOrStdout()
 			if f.jsonOut {
@@ -578,21 +715,48 @@ func policyStatusCmd() *cobra.Command {
 				return nil
 			}
 			fmt.Fprintf(out, "Managed in: %s", textsafe.Clean(s.Management))
-			if s.Repo != "" {
-				fmt.Fprintf(out, " (%s@%s)", textsafe.Clean(s.Repo), textsafe.Clean(s.Branch))
+			if s.Repo != nil {
+				fmt.Fprintf(out, " (%s@%s)", textsafe.Clean(s.Repo.Repo), textsafe.Clean(s.Repo.Branch))
 			}
-			fmt.Fprintf(out, "\nActive release: %s (%s, %s)\n", textsafe.Clean(s.ActiveRelease.ID), textsafe.Clean(s.ActiveRelease.Source), orDash(textsafe.Clean(s.ActiveRelease.AppliedAt)))
-			if s.Drift != nil {
-				fmt.Fprintf(out, "Drift: %s: %s\n", textsafe.Clean(s.Drift.Kind), textsafe.Clean(s.Drift.Message))
+			if s.ActiveRelease == nil {
+				fmt.Fprintln(out, "\nActive release: none")
+			} else {
+				fmt.Fprintf(out, "\nActive release: %s (%s, %s)\n", textsafe.Clean(s.ActiveRelease.ID), textsafe.Clean(s.ActiveRelease.Source), orDash(textsafe.Clean(s.ActiveRelease.CreatedAt)))
 			}
-			if s.BreakGlass != nil {
-				fmt.Fprintf(out, "Break-glass: %s until %s: %s\n", textsafe.Clean(s.BreakGlass.Actor), textsafe.Clean(s.BreakGlass.ExpiresAt), textsafe.Clean(s.BreakGlass.Reason))
+			if d := s.Drift.Live; d != nil {
+				fmt.Fprintf(out, "Drift: the live policy was changed outside a release by %s (%s) at %s\n", textsafe.Clean(d.Actor), textsafe.Clean(d.Source), textsafe.Clean(d.At))
+			}
+			if d := s.Drift.Repo; d != nil {
+				fmt.Fprintf(out, "Drift: the repository is %s%s\n", textsafe.Clean(d.Status), reasonSuffix(d.Reason))
+			}
+			if d := s.Drift.Integrity; d != nil {
+				fmt.Fprintf(out, "Drift: %s no longer match the signed release\n", textsafe.Clean(strings.Join(d.Sections, ", ")))
+			}
+			if b := s.BreakGlass; b != nil {
+				who, why := "", ""
+				if b.By != nil {
+					who = *b.By
+				}
+				if b.Reason != nil {
+					why = *b.Reason
+				}
+				fmt.Fprintf(out, "Break-glass: %s until %s%s\n", orDash(textsafe.Clean(who)), textsafe.Clean(b.Until), reasonSuffix(why))
+			}
+			if s.PendingApplies > 0 {
+				fmt.Fprintf(out, "%d apply(ies) waiting for approval\n", s.PendingApplies)
 			}
 			return nil
 		},
 	}
 	f.bind(cmd, "Print the response body unchanged")
 	return cmd
+}
+
+func reasonSuffix(reason string) string {
+	if reason == "" {
+		return ""
+	}
+	return ": " + textsafe.Clean(reason)
 }
 
 func printChanges(out io.Writer, changes []policyfile.Change) {
@@ -613,79 +777,53 @@ func printChanges(out io.Writer, changes []policyfile.Change) {
 	}
 }
 
-func fetchReleaseDiff(cmd *cobra.Command, c *client.Client, id, against string) ([]policyfile.Change, []byte, error) {
-	var doc struct {
-		Diff struct {
-			Changes []policyfile.Change `json:"changes"`
-		} `json:"diff"`
-	}
-	raw, err := gatewayJSON(cmd.Context(), c, http.MethodGet, "/api/policy/releases/"+url.PathEscape(id)+"/diff?against="+url.QueryEscape(against), nil, &doc)
-	return doc.Diff.Changes, raw, err
-}
-
-func policyDiffCmd() *cobra.Command {
-	var f approvalFlags
-	var live bool
-	cmd := &cobra.Command{
-		Use:   "diff --live",
-		Short: "Show how the live policy differs from the active release",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if !live {
-				return errors.New("--live is required; to compare two releases use `" + brand.Cmd("policy releases diff <a> <b>") + "`")
-			}
-			c, err := policyClient(cmd.Context(), f.gatewayURL)
-			if err != nil {
-				return err
-			}
-			s, _, err := fetchPolicyStatus(cmd, c)
-			if err != nil {
-				return err
-			}
-			changes, raw, err := fetchReleaseDiff(cmd, c, s.ActiveRelease.ID, "live")
-			if err != nil {
-				return err
-			}
-			if f.jsonOut {
-				printRaw(cmd.OutOrStdout(), raw)
-				return nil
-			}
-			printChanges(cmd.OutOrStdout(), changes)
-			return nil
-		},
-	}
-	f.bind(cmd, "Print the response body unchanged")
-	cmd.Flags().BoolVar(&live, "live", false, "Compare the live policy with the active release")
-	return cmd
-}
-
 type releaseRow struct {
-	ID             string `json:"id"`
-	Source         string `json:"source"`
-	AppliedAt      string `json:"appliedAt"`
-	Actor          string `json:"actor"`
-	Commit         string `json:"commit"`
-	Classification string `json:"classification"`
-	Provenance     struct {
-		PR        string   `json:"pr"`
-		Approvers []string `json:"approvers"`
-	} `json:"provenance"`
-	Signed bool `json:"signed"`
+	ID               string   `json:"id"`
+	Seq              int      `json:"seq"`
+	Source           string   `json:"source"`
+	CreatedAt        string   `json:"createdAt"`
+	Active           bool     `json:"active"`
+	ActorRef         *string  `json:"actorRef"`
+	Reason           *string  `json:"reason"`
+	ChangedSections  []string `json:"changedSections"`
+	SkippedUpstreams []string `json:"skippedUpstreams"`
+	RolledBackTo     *string  `json:"rolledBackTo"`
+}
+
+func strOrEmpty(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 func policyReleasesCmd() *cobra.Command {
 	var f approvalFlags
+	var limit int
+	var cursor string
 	list := func(cmd *cobra.Command, _ []string) error {
 		c, err := policyClient(cmd.Context(), f.gatewayURL)
 		if err != nil {
 			return err
 		}
 		var doc struct {
-			Releases []releaseRow `json:"releases"`
+			Items      []releaseRow `json:"items"`
+			NextCursor string       `json:"nextCursor"`
 		}
-		raw, err := gatewayJSON(cmd.Context(), c, http.MethodGet, "/api/policy/releases", nil, &doc)
+		q := url.Values{}
+		if limit > 0 {
+			q.Set("limit", fmt.Sprint(limit))
+		}
+		if cursor != "" {
+			q.Set("cursor", cursor)
+		}
+		path := "/api/v1/policy/releases"
+		if len(q) > 0 {
+			path += "?" + q.Encode()
+		}
+		raw, err := gatewayJSON(cmd.Context(), c, http.MethodGet, path, nil, &doc)
 		if err != nil {
-			return err
+			return policyRouteError(err)
 		}
 		out := cmd.OutOrStdout()
 		if f.jsonOut {
@@ -693,13 +831,23 @@ func policyReleasesCmd() *cobra.Command {
 			return nil
 		}
 		tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "RELEASE\tSOURCE\tAPPLIED\tBY\tCHANGE\tCOMMIT")
-		for _, r := range doc.Releases {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", textsafe.Clean(r.ID), textsafe.Clean(r.Source), textsafe.Clean(r.AppliedAt), orDash(textsafe.Clean(r.Actor)), orDash(textsafe.Clean(r.Classification)), orDash(textsafe.Clean(r.Commit)))
+		fmt.Fprintln(tw, "RELEASE\tSOURCE\tAPPLIED\tBY\tACTIVE\tREASON")
+		for _, r := range doc.Items {
+			active := ""
+			if r.Active {
+				active = "yes"
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", textsafe.Clean(r.ID), textsafe.Clean(r.Source), textsafe.Clean(r.CreatedAt), orDash(textsafe.Clean(strOrEmpty(r.ActorRef))), orDash(active), orDash(textsafe.Clean(strOrEmpty(r.Reason))))
 		}
-		return tw.Flush()
+		if err := tw.Flush(); err != nil {
+			return err
+		}
+		if doc.NextCursor != "" {
+			fmt.Fprintf(out, "\nMore releases: --cursor %s\n", textsafe.Clean(doc.NextCursor))
+		}
+		return nil
 	}
-	cmd := &cobra.Command{Use: "releases", Short: "List and compare policy releases", Args: cobra.NoArgs, RunE: list}
+	cmd := &cobra.Command{Use: "releases", Short: "List and show policy releases", Args: cobra.NoArgs, RunE: list}
 	listCmd := &cobra.Command{Use: "list", Short: "List releases, newest first", Args: cobra.NoArgs, RunE: list}
 	show := &cobra.Command{
 		Use:   "show <id>",
@@ -713,9 +861,9 @@ func policyReleasesCmd() *cobra.Command {
 			var doc struct {
 				Release releaseRow `json:"release"`
 			}
-			raw, err := gatewayJSON(cmd.Context(), c, http.MethodGet, "/api/policy/releases/"+url.PathEscape(args[0]), nil, &doc)
+			raw, err := gatewayJSON(cmd.Context(), c, http.MethodGet, "/api/v1/policy/releases/"+url.PathEscape(args[0]), nil, &doc)
 			if err != nil {
-				return err
+				return policyRouteError(err)
 			}
 			out := cmd.OutOrStdout()
 			if f.jsonOut {
@@ -723,38 +871,26 @@ func policyReleasesCmd() *cobra.Command {
 				return nil
 			}
 			r := doc.Release
-			fmt.Fprintf(out, "Release %s: %s, applied %s by %s\n", textsafe.Clean(r.ID), textsafe.Clean(r.Source), textsafe.Clean(r.AppliedAt), orDash(textsafe.Clean(r.Actor)))
-			if r.Commit != "" {
-				fmt.Fprintf(out, "  commit %s, pull request %s, approved by %s\n", textsafe.Clean(r.Commit), orDash(textsafe.Clean(r.Provenance.PR)), orDash(textsafe.Clean(strings.Join(r.Provenance.Approvers, ", "))))
+			fmt.Fprintf(out, "Release %s (#%d): %s, applied %s by %s\n", textsafe.Clean(r.ID), r.Seq, textsafe.Clean(r.Source), textsafe.Clean(r.CreatedAt), orDash(textsafe.Clean(strOrEmpty(r.ActorRef))))
+			if r.Reason != nil && *r.Reason != "" {
+				fmt.Fprintf(out, "  reason: %s\n", textsafe.Clean(*r.Reason))
 			}
-			fmt.Fprintf(out, "  signed: %t\n", r.Signed)
+			if len(r.ChangedSections) > 0 {
+				fmt.Fprintf(out, "  changed: %s\n", textsafe.Clean(strings.Join(r.ChangedSections, ", ")))
+			}
+			if r.RolledBackTo != nil {
+				fmt.Fprintf(out, "  rolled back to %s\n", textsafe.Clean(*r.RolledBackTo))
+			}
+			fmt.Fprintf(out, "  active: %t\n", r.Active)
 			return nil
 		},
 	}
-	diff := &cobra.Command{
-		Use:   "diff <a> <b>",
-		Short: "Show what changed from release b to release a",
-		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := policyClient(cmd.Context(), f.gatewayURL)
-			if err != nil {
-				return err
-			}
-			changes, raw, err := fetchReleaseDiff(cmd, c, args[0], args[1])
-			if err != nil {
-				return err
-			}
-			if f.jsonOut {
-				printRaw(cmd.OutOrStdout(), raw)
-				return nil
-			}
-			printChanges(cmd.OutOrStdout(), changes)
-			return nil
-		},
-	}
-	cmd.AddCommand(listCmd, show, diff)
+	cmd.AddCommand(listCmd, show)
 	f.bind(cmd, "Print the response body unchanged")
 	cmd.PersistentFlags().AddFlagSet(cmd.Flags())
+	cmd.Flags().IntVar(&limit, "limit", 0, "Most releases to list (1 to 200)")
+	cmd.Flags().StringVar(&cursor, "cursor", "", "Continue after this cursor")
+	listCmd.Flags().AddFlagSet(cmd.Flags())
 	return cmd
 }
 
@@ -776,7 +912,7 @@ func policyRollbackCmd() *cobra.Command {
 			if err := confirmOrYes(cmd, yes, fmt.Sprintf("Roll the policy back to release %s?", textsafe.Clean(args[0]))); err != nil {
 				return err
 			}
-			r, err := gatewayExchange(cmd.Context(), c, http.MethodPost, "/api/policy/releases/"+url.PathEscape(args[0])+"/rollback", map[string]any{}, nil)
+			r, err := gatewayExchange(cmd.Context(), c, http.MethodPost, "/api/v1/policy/releases/"+url.PathEscape(args[0])+"/rollback", map[string]any{}, nil)
 			if err != nil {
 				return err
 			}
@@ -784,19 +920,21 @@ func policyRollbackCmd() *cobra.Command {
 				return policyFailure(cmd.ErrOrStderr(), r)
 			}
 			var res struct {
+				Changed bool `json:"changed"`
 				Release struct {
 					ID string `json:"id"`
 				} `json:"release"`
-				RevertPR string `json:"revertPr"`
-				Hint     string `json:"hint"`
+				SkippedUpstreams []string `json:"skippedUpstreams"`
 			}
 			_ = json.Unmarshal(r.Body, &res)
 			out := cmd.OutOrStdout()
+			if !res.Changed {
+				fmt.Fprintln(out, "Nothing to roll back: the live policy already matches that release.")
+				return nil
+			}
 			fmt.Fprintf(out, "Rolled back as release %s.\n", textsafe.Clean(res.Release.ID))
-			if res.RevertPR != "" {
-				fmt.Fprintf(out, "A pull request brings the repository in line: %s\n", textsafe.Clean(res.RevertPR))
-			} else if res.Hint != "" {
-				fmt.Fprintf(out, "To bring the repository in line: %s\n", textsafe.Clean(res.Hint))
+			if len(res.SkippedUpstreams) > 0 {
+				fmt.Fprintf(out, "Left out, because they were deleted since: %s\n", textsafe.Clean(strings.Join(res.SkippedUpstreams, ", ")))
 			}
 			return nil
 		},
@@ -825,12 +963,20 @@ func policyFreezeCmd() *cobra.Command {
 			if err := confirmOrYes(cmd, yes, "Freeze all agent writes? Nothing is undone automatically; a policy apply lifts it."); err != nil {
 				return err
 			}
-			r, err := gatewayExchange(cmd.Context(), c, http.MethodPost, "/api/policy/freeze", map[string]any{}, nil)
+			r, err := gatewayExchange(cmd.Context(), c, http.MethodPost, "/api/v1/policy/freeze", map[string]any{}, nil)
 			if err != nil {
 				return err
 			}
 			if !r.ok() {
 				return policyFailure(cmd.ErrOrStderr(), r)
+			}
+			var res struct {
+				Changed bool `json:"changed"`
+			}
+			_ = json.Unmarshal(r.Body, &res)
+			if !res.Changed {
+				fmt.Fprintln(cmd.OutOrStdout(), "Already frozen. Agents can read; every write is off.")
+				return nil
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), "Frozen. Agents can read; every write is off.")
 			return nil

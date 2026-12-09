@@ -1,0 +1,146 @@
+package cli
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// pathParts flattens a string expression into its literal text, standing a
+// placeholder for every dynamic part. ok is false for an expression that has
+// no literal start.
+func pathParts(e ast.Expr) (text string, dynamic, ok bool) {
+	switch x := e.(type) {
+	case *ast.BasicLit:
+		if x.Kind != token.STRING {
+			return "", false, false
+		}
+		s, err := strconv.Unquote(x.Value)
+		return s, false, err == nil
+	case *ast.BinaryExpr:
+		if x.Op != token.ADD {
+			return "", false, false
+		}
+		l, ld, lok := pathParts(x.X)
+		if !lok {
+			return "", false, false
+		}
+		r, rd, rok := pathParts(x.Y)
+		if !rok {
+			return l + dynamicPart, true, true
+		}
+		return l + r, ld || rd || false, true
+	case *ast.CallExpr:
+		if sel, isSel := x.Fun.(*ast.SelectorExpr); isSel && sel.Sel.Name == "Sprintf" && len(x.Args) > 0 {
+			if f, _, fok := pathParts(x.Args[0]); fok {
+				return replaceVerbs(f), true, true
+			}
+		}
+	}
+	return "", true, false
+}
+
+func replaceVerbs(f string) string {
+	var b strings.Builder
+	for i := 0; i < len(f); i++ {
+		if f[i] == '%' && i+1 < len(f) {
+			b.WriteString(dynamicPart)
+			i++
+			continue
+		}
+		b.WriteByte(f[i])
+	}
+	return b.String()
+}
+
+type routeUse struct {
+	where, method, path string
+	dynamic             bool
+}
+
+// gatewayPathUses finds every gateway path the CLI's own code names, with the
+// HTTP method when it sits next to one.
+func gatewayPathUses(t *testing.T) []routeUse {
+	t.Helper()
+	var uses []routeUse
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(filepath.Join("..", "..", "internal"), func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		f, perr := parser.ParseFile(fset, path, nil, 0)
+		if perr != nil {
+			return perr
+		}
+		withMethod := map[ast.Expr]string{}
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, isCall := n.(*ast.CallExpr)
+			if !isCall {
+				return true
+			}
+			for i, a := range call.Args {
+				if sel, isSel := a.(*ast.SelectorExpr); isSel {
+					if id, isID := sel.X.(*ast.Ident); isID && id.Name == "http" && strings.HasPrefix(sel.Sel.Name, "Method") && i+1 < len(call.Args) {
+						withMethod[call.Args[i+1]] = strings.ToUpper(strings.TrimPrefix(sel.Sel.Name, "Method"))
+					}
+				}
+			}
+			return true
+		})
+		seen := map[ast.Expr]bool{}
+		ast.Inspect(f, func(n ast.Node) bool {
+			e, isExpr := n.(ast.Expr)
+			if !isExpr || seen[e] {
+				return true
+			}
+			text, dyn, ok := pathParts(e)
+			if !ok || !(strings.HasPrefix(text, "/api/") || text == "/api") {
+				return true
+			}
+			ast.Inspect(e, func(sub ast.Node) bool {
+				if se, isSub := sub.(ast.Expr); isSub && se != e {
+					seen[se] = true
+				}
+				return true
+			})
+			text, _, _ = strings.Cut(text, "?")
+			uses = append(uses, routeUse{where: fset.Position(e.Pos()).String(), method: withMethod[e], path: strings.TrimRight(text, "/"), dynamic: dyn})
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return uses
+}
+
+// A gateway path in the CLI's source must be one the gateway serves, with the
+// method it is called with. A path that is only the start of a longer one, such
+// as a base shared by several calls, must be the start of a served route.
+func TestEveryGatewayPathInTheCLIIsServedByTheGateway(t *testing.T) {
+	routes := gatewayRoutes(t)
+	var bad []string
+	for _, u := range gatewayPathUses(t) {
+		served := false
+		for _, r := range routes {
+			if (u.method == "" || r.method == u.method) && r.matches(u.path, u.method == "") {
+				served = true
+				break
+			}
+		}
+		if !served {
+			bad = append(bad, u.where+": "+u.method+" "+u.path)
+		}
+	}
+	sort.Strings(bad)
+	if len(bad) > 0 {
+		t.Errorf("paths the gateway does not serve:\n%s", strings.Join(bad, "\n"))
+	}
+}

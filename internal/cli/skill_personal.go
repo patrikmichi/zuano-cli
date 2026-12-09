@@ -13,16 +13,18 @@ import (
 	"github.com/patrikmichi/zuano-cli/internal/textsafe"
 )
 
-type personalSkill struct {
-	ID        string `json:"id"`
-	Slug      string `json:"slug"`
-	Name      string `json:"name"`
-	Version   string `json:"version"`
-	SizeBytes int64  `json:"sizeBytes"`
-	CreatedAt string `json:"createdAt"`
-	Promotion *struct {
-		State string `json:"state"`
-	} `json:"promotion"`
+// catalogEntry is one item of GET /api/catalog: the resource and its latest
+// published version, which a skill that was never published does not have.
+type catalogEntry struct {
+	Resource struct {
+		ID    string `json:"id"`
+		Slug  string `json:"slug"`
+		Name  string `json:"name"`
+		Scope string `json:"scope"`
+	} `json:"resource"`
+	CurrentVersion *struct {
+		Semver string `json:"semver"`
+	} `json:"currentVersion"`
 }
 
 // listPersonalSkills prints the skills only the caller can see.
@@ -32,9 +34,9 @@ func listPersonalSkills(cmd *cobra.Command, f approvalFlags) error {
 		return err
 	}
 	var doc struct {
-		Skills []personalSkill `json:"skills"`
+		Resources []catalogEntry `json:"resources"`
 	}
-	raw, err := gatewayJSON(cmd.Context(), c, http.MethodGet, "/api/marketplace/skills?scope=personal", nil, &doc)
+	raw, err := gatewayJSON(cmd.Context(), c, http.MethodGet, "/api/catalog?type=skill", nil, &doc)
 	if err != nil {
 		return err
 	}
@@ -43,32 +45,28 @@ func listPersonalSkills(cmd *cobra.Command, f approvalFlags) error {
 		printRaw(out, raw)
 		return nil
 	}
-	if len(doc.Skills) == 0 {
+	var mine []catalogEntry
+	for _, e := range doc.Resources {
+		if e.Resource.Scope == "personal" {
+			mine = append(mine, e)
+		}
+	}
+	if len(mine) == 0 {
 		fmt.Fprintf(out, "No personal skills. Add one with `%s`.\n", brand.Cmd("skill publish <dir> --scope personal"))
 		return nil
 	}
 	tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tNAME\tVERSION\tSIZE\tORGANISATION")
-	for _, s := range doc.Skills {
-		org := "-"
-		if s.Promotion != nil && s.Promotion.State != "" {
-			org = textsafe.Clean(s.Promotion.State)
+	fmt.Fprintln(tw, "ID\tNAME\tVERSION")
+	for _, e := range mine {
+		version := "draft"
+		if e.CurrentVersion != nil && e.CurrentVersion.Semver != "" {
+			version = e.CurrentVersion.Semver
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", textsafe.Clean(s.ID), textsafe.Clean(s.Name), textsafe.Clean(s.Version), humanBytes(s.SizeBytes), org)
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", textsafe.Clean(e.Resource.ID), textsafe.Clean(e.Resource.Name), textsafe.Clean(version))
 	}
 	_ = tw.Flush()
 	fmt.Fprintf(out, "\n`%s` installs them on this machine.\n", brand.Cmd("sync"))
 	return nil
-}
-
-func humanBytes(n int64) string {
-	switch {
-	case n >= 1<<20:
-		return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
-	case n >= 1<<10:
-		return fmt.Sprintf("%.1f KiB", float64(n)/(1<<10))
-	}
-	return fmt.Sprintf("%d B", n)
 }
 
 // SkillPromoteCmd returns `zuano skill promote`.
@@ -92,11 +90,12 @@ choose whether to keep it. A plan without private publishing refuses (exit 30).`
 				return err
 			}
 			var res struct {
-				VersionID string `json:"versionId"`
-				State     string `json:"state"`
-				ReviewURL string `json:"reviewUrl"`
+				Promotion struct {
+					VersionID  string `json:"versionId"`
+					FinalState string `json:"finalState"`
+				} `json:"promotion"`
 			}
-			raw, err := gatewayWrite(cmd, c, f.jsonOut, http.MethodPost, "/api/marketplace/resources/"+url.PathEscape(id)+"/promote", map[string]any{}, &res)
+			raw, err := gatewayWrite(cmd, c, f.jsonOut, http.MethodPost, "/api/marketplace/skills/"+url.PathEscape(id)+"/promote", map[string]any{}, &res)
 			if err != nil {
 				return err
 			}
@@ -105,14 +104,7 @@ choose whether to keep it. A plan without private publishing refuses (exit 30).`
 				printRaw(out, raw)
 				return nil
 			}
-			fmt.Fprintf(out, "Submitted %s to your organisation (%s).\n", textsafe.Clean(id), orDash(res.State))
-			if res.ReviewURL != "" {
-				link, err := gatewayLink(c.GatewayURL, res.ReviewURL)
-				if err != nil {
-					link = textsafe.Clean(res.ReviewURL)
-				}
-				fmt.Fprintf(out, "An administrator reviews it here: %s\n", link)
-			}
+			fmt.Fprintf(out, "Submitted %s to your organisation (%s).\n", textsafe.Clean(id), orDash(res.Promotion.FinalState))
 			return nil
 		},
 	}

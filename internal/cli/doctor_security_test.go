@@ -25,7 +25,7 @@ func doctorGateway(t *testing.T, strict bool, passkeys string) *httptest.Server 
 				return
 			}
 			_, _ = io.WriteString(w, `{"email":"doctor@example.com"}`)
-		case "/api/me/passkeys":
+		case "/api/v1/passkeys":
 			_, _ = io.WriteString(w, passkeys)
 		default:
 			http.NotFound(w, r)

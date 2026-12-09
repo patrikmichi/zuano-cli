@@ -34,6 +34,7 @@ type Plan struct {
 type Change struct {
 	Section string `json:"section"`
 	Op      string `json:"op"`
+	Kind    string `json:"kind"`
 	Path    string `json:"path"`
 	File    string `json:"file"`
 	Line    int    `json:"line"`

@@ -22,16 +22,13 @@ expired or was revoked; run `zuano login`.
 
 ## zuano audit
 
-Both commands need an organisation admin.
+The command needs an organisation admin.
 
 | Command | Request |
 |---|---|
-| `zuano audit verify [--from D] [--to D] [--json]` | `GET /api/admin/audit/verify?from=&to=` |
 | `zuano audit export [--from D] [--to D] [--format jsonl\|csv] [--user EMAIL] [--service] [--tool] [--outcome] [-o FILE] [--resume] [--org ID]` | `GET /api/org/{org}/observability/audit?...&cursor=` |
 
-`verify` asks the gateway to recompute the hash chain and check the signed
-daily checkpoints. It exits 0 when the log verifies and 1 when it does not,
-naming the first broken event. `export` pages through the events and writes
+`export` pages through the events and writes
 them to stdout, or to `-o FILE`, which must not exist yet and is created with
 mode 0600. A file export keeps its position in `FILE.cursor`; if it stops,
 the same command with `--resume` continues and appends. CSV cells that start
@@ -40,21 +37,6 @@ run them. See [observability.md](observability.md).
 
 ## zuano policy
 
-`zuano policy explain <service> <tool> [--arg k=v] [--arg-json k=<json>] [--principal KIND] [--json]`
-calls `GET /api/admin/risk-policy/preview?service=&tool=&params=<json>&principal=`
-and prints the decision the organisation's risk matrix, the tool's overrides and
-the platform blocks give that call:
-
-```
-stripe.create_refund (destructive) is Off for cli_personal
-  from the built-in default
-  Can be changed by: org admins
-```
-
-The principal defaults to the session's: `cli_agent` in an agent session,
-`cli_personal` otherwise. `--arg` and `--arg-json` give the arguments an
-override's threshold depends on.
-
-By default destructive and outward calls are off for everyone and writes need
-an approval for every CLI session; an admin changes a cell in the dashboard.
-The command is read-only.
+The policy commands are described in [policy-as-code.md](policy-as-code.md).
+The gateway has no route that evaluates one call against the risk policy, so
+the CLI has no `policy explain`.

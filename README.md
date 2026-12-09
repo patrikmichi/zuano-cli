@@ -431,9 +431,8 @@ a gateway.
 | `zuano market search\|show\|cost\|update\|update-policy\|submit`, `market publisher init\|verify\|status\|signing-key generate\|set\|remove` (also `zuano publisher ...`) | gateway | Search the workflow marketplace, manage the updates of installed listings, create and verify a publisher profile, and offer a published version to the review, signed locally when a publisher signing key is registered; refusals exit 4 and 64 to 71 ([docs/reference/market.md](docs/reference/market.md)) |
 | `zuano market deprecate\|yank\|end-of-life\|reviews list\|post\|edit\|reply\|reports list\|file\|respond` (also `zuano workflow market ...`) | gateway | Withdraw a version or a listing, and read, write and answer reviews and problem reports ([docs/reference/market.md](docs/reference/market.md)) |
 | `zuano sessions list\|end\|end-all` | gateway | List your browser sessions on the gateway, end one, or end all of them with your CLI keys and refresh tokens; see [docs/reference/security-commands.md](docs/reference/security-commands.md) |
-| `zuano audit verify\|export` | gateway | Verify the audit log's hash chain and checkpoints, or export events as JSON lines or CSV, resumable with `--resume` (org admins; [docs/reference/observability.md](docs/reference/observability.md)) |
+| `zuano audit export` | gateway | Export audit events as JSON lines or CSV, resumable with `--resume` (org admins; [docs/reference/observability.md](docs/reference/observability.md)) |
 | `zuano trace <request_id\|trace_id\|approval_id>` | gateway | Show the spans, audit entries and errors the gateway recorded for a request (org admins) |
-| `zuano policy explain <service> <tool> [--arg k=v]` | gateway | Show whether the organisation's risk policy turns a call off, needs an approval, or lets it run, and who can change that |
 | `zuano runs list\|show\|wait\|cancel\|retry\|message` | gateway | Follow the gateway's background jobs and agent runs (deliveries, evals); a call that starts one prints its id, `--wait` follows it, and `message` steers a run that is going ([docs/reference/runs.md](docs/reference/runs.md)) |
 
 ### Syncing coding agents

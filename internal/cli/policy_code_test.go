@@ -31,10 +31,10 @@ func policyDir(t *testing.T, content string) string {
 	return dir
 }
 
-const planJSON = `{"plan":{"planId":"pln_1","parentId":"rel_9","classification":"mixed","changes":[{"section":"risk","op":"added","path":"risk.matrix.stripe","file":"policy.yaml","line":4}],
-"impact":[{"service":"stripe","risk":"write","from":"off","to":"approval","identities":3}],"loosening":["x"],"url":"https://gw/policy/plans/pln_1"}}`
+const planJSON = `{"id":"ppl_1","plan":{"baseReleaseId":"rel_9","classification":"mixed","changes":[{"path":"risk.matrix.stripe","kind":"tightening","file":"policy.yaml","line":4,"after":{"write":"approval"}}],
+"loosening":[{"path":"x","kind":"loosening"}],"decisions":[{"service":"stripe","risk":"write","before":"off","after":"approval","direction":"tightening","identities":3,"tools":2,"byKind":{},"text":"t"}]},"markdown":"m","createdAt":"2026-12-01T00:00:00Z","expiresAt":"2026-12-01T01:00:00Z"}`
 
-const noChangePlan = `{"plan":{"planId":"pln_2","parentId":"rel_9","classification":"neutral","changes":[]}}`
+const noChangePlan = `{"id":"ppl_2","plan":{"baseReleaseId":"rel_9","classification":"neutral","changes":[]}}`
 
 func policyGateway(t *testing.T, routes routeMap) *packServer {
 	t.Helper()
@@ -46,9 +46,7 @@ func policyGateway(t *testing.T, routes routeMap) *packServer {
 }
 
 func TestPolicyInit(t *testing.T) {
-	ps := policyGateway(t, routeMap{"GET /api/policy/document": func(_ *packServer, w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, "version: 1\norg: live\n")
-	}})
+	ps := policyGateway(t, routeMap{"GET /api/v1/policy/document": jsonReply(200, `{"releaseId":"rel_1","contentHash":"h","files":[{"path":"policy.yaml","content":"version: 1\norg: live\n"},{"path":"sub/agents.yaml","content":"rules: []\n"}]}`)})
 	root := t.TempDir()
 	dir := filepath.Join(root, "p")
 	out, err := runCommand(t, PolicyCmd(), "init", "--dir", dir)
@@ -68,6 +66,12 @@ func TestPolicyInit(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(filepath.Join(live, "policy.yaml")); !strings.Contains(string(got), "org: live") {
 		t.Errorf("from live = %q", got)
+	}
+	if got, _ := os.ReadFile(filepath.Join(live, "sub", "agents.yaml")); !strings.Contains(string(got), "rules: []") {
+		t.Errorf("a file in a subdirectory = %q", got)
+	}
+	if _, err := runCommand(t, PolicyCmd(), "init", "--dir", live, "--from-live"); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Errorf("from live over existing files: %v", err)
 	}
 	if _, err := runCommand(t, PolicyCmd(), "init", "--dir", filepath.Join(root, "x"), "--ci", "bitbucket"); err == nil {
 		t.Error("an unknown CI provider was accepted")
@@ -122,15 +126,15 @@ func TestPolicyFmt(t *testing.T) {
 }
 
 func TestPolicyValidate(t *testing.T) {
-	ps := policyGateway(t, routeMap{"POST /api/policy/validate": jsonReply(200, `{"valid":true}`)})
+	ps := policyGateway(t, routeMap{"POST /api/v1/policy/validate": jsonReply(200, `{"valid":true}`)})
 	good := policyDir(t, goodPolicy)
 	if out, err := runCommand(t, PolicyCmd(), "validate", "--dir", good); err != nil || !strings.Contains(out, "The policy is valid.") {
 		t.Errorf("online: %q %v", out, err)
 	}
-	if b := ps.body("POST /api/policy/validate", 0); len(b["files"].([]any)) != 1 {
+	if b := ps.body("POST /api/v1/policy/validate", 0); len(b["files"].([]any)) != 1 {
 		t.Errorf("body = %v", b)
 	}
-	if out, err := runCommand(t, PolicyCmd(), "validate", "--dir", good, "--offline"); err != nil || !strings.Contains(out, "match the schema") || ps.count("POST /api/policy/validate") != 1 {
+	if out, err := runCommand(t, PolicyCmd(), "validate", "--dir", good, "--offline"); err != nil || !strings.Contains(out, "match the schema") || ps.count("POST /api/v1/policy/validate") != 1 {
 		t.Errorf("offline: %q %v", out, err)
 	}
 	bad := policyDir(t, "version: 1\norg: \"\"\nstray: 1\n")
@@ -141,13 +145,13 @@ func TestPolicyValidate(t *testing.T) {
 	if _, err := runCommand(t, PolicyCmd(), "validate", "--dir", filepath.Join(t.TempDir(), "none")); exitCodeOf(err) != 40 {
 		t.Errorf("missing: %v", err)
 	}
-	ps2 := policyGateway(t, routeMap{"POST /api/policy/validate": jsonReply(422, `{"error":"policy_invalid","errors":[{"code":"unknown_service","message":"unknown service nope","file":"policy.yaml","line":4}]}`)})
+	ps2 := policyGateway(t, routeMap{"POST /api/v1/policy/validate": jsonReply(422, `{"error":"policy_invalid","diagnostics":[{"code":"unknown_service","message":"unknown service nope","file":"policy.yaml","line":4}]}`)})
 	_ = ps2
 	out, err = runCommand(t, PolicyCmd(), "validate", "--dir", good)
 	if exitCodeOf(err) != 40 || !strings.Contains(out, "policy.yaml:4: unknown service nope") {
 		t.Errorf("online invalid: exit %d %q %v", exitCodeOf(err), out, err)
 	}
-	policyGateway(t, routeMap{"POST /api/policy/validate": jsonReply(422, `{"error":"policy_invalid","errors":[{"code":"policy_unknown_category","message":"not a data category","file":"policy.yaml","line":6}]}`)})
+	policyGateway(t, routeMap{"POST /api/v1/policy/validate": jsonReply(422, `{"error":"policy_invalid","diagnostics":[{"code":"policy_unknown_category","message":"not a data category","file":"policy.yaml","line":6}]}`)})
 	out, err = runCommand(t, PolicyCmd(), "validate", "--dir", good)
 	if exitCodeOf(err) != 40 || !strings.Contains(out, "policy.yaml:6: not a data category") {
 		t.Errorf("unknown category: exit %d %q %v", exitCodeOf(err), out, err)
@@ -170,19 +174,19 @@ func TestPolicyValidate_WithoutAGateway(t *testing.T) {
 }
 
 func TestPolicyPlan(t *testing.T) {
-	ps := policyGateway(t, routeMap{"POST /api/policy/plan": jsonReply(200, planJSON), "GET /api/policy/document": jsonReply(200, "x: 1\n")})
+	ps := policyGateway(t, routeMap{"POST /api/v1/policy/plan": jsonReply(200, planJSON), "GET /api/v1/policy/document": jsonReply(200, "x: 1\n")})
 	dir := policyDir(t, goodPolicy)
 	out, err := runCommand(t, PolicyCmd(), "plan", "--dir", dir)
 	if err != nil || !strings.Contains(out, "Policy plan (mixed): 1 change(s)") || !strings.Contains(out, "+ risk.matrix.stripe  policy.yaml:4") {
 		t.Fatalf("table: %q %v", out, err)
 	}
-	if b := ps.body("POST /api/policy/plan", 0); b["base"] != "live" || len(b["files"].([]any)) != 1 {
+	if b := ps.body("POST /api/v1/policy/plan", 0); len(b["files"].([]any)) != 1 {
 		t.Errorf("body = %v", b)
 	}
 	if out, err := runCommand(t, PolicyCmd(), "plan", "--dir", dir, "--format", "markdown"); err != nil || !strings.Contains(out, "### Policy plan: mixed") {
 		t.Errorf("markdown: %q %v", out, err)
 	}
-	if out, err := runCommand(t, PolicyCmd(), "plan", "--dir", dir, "--format", "json"); err != nil || !strings.Contains(out, `"planId":"pln_1"`) {
+	if out, err := runCommand(t, PolicyCmd(), "plan", "--dir", dir, "--format", "json"); err != nil || !strings.Contains(out, `"id":"ppl_1"`) {
 		t.Errorf("json: %q %v", out, err)
 	}
 	outFile := filepath.Join(t.TempDir(), "plan.md")
@@ -207,21 +211,21 @@ func TestPolicyPlan(t *testing.T) {
 }
 
 func TestPolicyPlan_NoChangesAndServerRefusals(t *testing.T) {
-	policyGateway(t, routeMap{"POST /api/policy/plan": jsonReply(200, noChangePlan)})
+	policyGateway(t, routeMap{"POST /api/v1/policy/plan": jsonReply(200, noChangePlan)})
 	dir := policyDir(t, goodPolicy)
 	if out, err := runCommand(t, PolicyCmd(), "plan", "--dir", dir, "--detailed-exitcode"); err != nil || !strings.Contains(out, "No changes") {
 		t.Errorf("no changes: %q %v", out, err)
 	}
-	policyGateway(t, routeMap{"POST /api/policy/plan": jsonReply(422, `{"error":"policy_invalid","errors":[{"message":"secret in policy","file":"policy.yaml","line":2}]}`)})
+	policyGateway(t, routeMap{"POST /api/v1/policy/plan": jsonReply(422, `{"error":"policy_invalid","diagnostics":[{"message":"secret in policy","file":"policy.yaml","line":2}]}`)})
 	out, err := runCommand(t, PolicyCmd(), "plan", "--dir", dir)
 	if exitCodeOf(err) != 40 || !strings.Contains(out, "policy.yaml:2: secret in policy") {
 		t.Errorf("invalid: %d %q %v", exitCodeOf(err), out, err)
 	}
-	policyGateway(t, routeMap{"POST /api/policy/plan": jsonReply(200, `{}`)})
+	policyGateway(t, routeMap{"POST /api/v1/policy/plan": jsonReply(200, `{}`)})
 	if _, err := runCommand(t, PolicyCmd(), "plan", "--dir", dir); err == nil {
 		t.Error("an empty plan was accepted")
 	}
-	policyGateway(t, routeMap{"POST /api/policy/plan": jsonReply(402, `{"error":"plan_required","message":"needs Expert"}`)})
+	policyGateway(t, routeMap{"POST /api/v1/policy/plan": jsonReply(402, `{"error":"plan_required","message":"needs Expert"}`)})
 	if _, err := runCommand(t, PolicyCmd(), "plan", "--dir", dir); exitCodeOf(err) != 30 {
 		t.Errorf("402: %v", err)
 	}
@@ -229,20 +233,20 @@ func TestPolicyPlan_NoChangesAndServerRefusals(t *testing.T) {
 
 func applyRoutes2(applyStatus int, applyBody string) routeMap {
 	return routeMap{
-		"POST /api/policy/plan":  jsonReply(200, planJSON),
-		"POST /api/policy/apply": jsonReply(applyStatus, applyBody),
+		"POST /api/v1/policy/plan":     jsonReply(200, planJSON),
+		"POST /api/v1/policy/releases": jsonReply(applyStatus, applyBody),
 	}
 }
 
 func TestPolicyApply(t *testing.T) {
-	ps := policyGateway(t, applyRoutes2(200, `{"release":{"id":"rel_10"}}`))
+	ps := policyGateway(t, applyRoutes2(200, `{"changed":true,"release":{"id":"rel_10"}}`))
 	dir := policyDir(t, goodPolicy)
 	out, err := runCommand(t, PolicyCmd(), "apply", "--dir", dir, "--auto-approve")
 	if err != nil || !strings.Contains(out, "Applied as release rel_10.") {
 		t.Fatalf("%q %v", out, err)
 	}
-	b := ps.body("POST /api/policy/apply", 0)
-	if b["expectedParentId"] != "rel_9" || b["planId"] != "pln_1" || len(b["files"].([]any)) != 1 {
+	b := ps.body("POST /api/v1/policy/releases", 0)
+	if b["expectedParentId"] != "rel_9" || b["planId"] != nil || len(b["files"].([]any)) != 1 {
 		t.Errorf("body = %v", b)
 	}
 	if _, err := runCommand(t, PolicyCmd(), "apply", "--dir", dir); err == nil {
@@ -260,7 +264,7 @@ func TestPolicyApply(t *testing.T) {
 }
 
 func TestPolicyApply_NothingToApplyAndRefusals(t *testing.T) {
-	policyGateway(t, routeMap{"POST /api/policy/plan": jsonReply(200, noChangePlan)})
+	policyGateway(t, routeMap{"POST /api/v1/policy/plan": jsonReply(200, noChangePlan)})
 	dir := policyDir(t, goodPolicy)
 	if out, err := runCommand(t, PolicyCmd(), "apply", "--dir", dir, "--auto-approve"); err != nil || !strings.Contains(out, "No changes") {
 		t.Errorf("%q %v", out, err)
@@ -272,7 +276,7 @@ func TestPolicyApply_NothingToApplyAndRefusals(t *testing.T) {
 	}{
 		"conflict": {409, `{"error":"policy_conflict"}`, 41},
 		"git":      {409, `{"error":"policy_managed_in_git"}`, 42},
-		"invalid":  {422, `{"error":"policy_invalid","errors":[{"message":"bad"}]}`, 40},
+		"invalid":  {422, `{"error":"policy_invalid","diagnostics":[{"message":"bad"}]}`, 40},
 		"other":    {500, `{"error":"boom"}`, 1},
 	} {
 		policyGateway(t, applyRoutes2(c.status, c.body))
@@ -285,9 +289,9 @@ func TestPolicyApply_NothingToApplyAndRefusals(t *testing.T) {
 func TestPolicyApply_HeldForApproval(t *testing.T) {
 	dir := policyDir(t, goodPolicy)
 	status := "pending"
-	routes := applyRoutes2(202, `{"pending_apply_id":"pap_1","url":"/admin/policy/pending/pap_1"}`)
-	routes["GET /api/policy/pending/pap_1"] = func(_ *packServer, w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"pending":{"status":"`+status+`","releaseId":"rel_11"}}`)
+	routes := applyRoutes2(202, `{"pendingApplyId":"pap_1","url":"/admin/policy/pending/pap_1"}`)
+	routes["GET /api/v1/policy/pending/pap_1"] = func(_ *packServer, w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"id":"pap_1","status":"`+status+`","releaseId":"rel_11"}`)
 	}
 	ps := policyGateway(t, routes)
 
@@ -311,6 +315,10 @@ func TestPolicyApply_HeldForApproval(t *testing.T) {
 	if _, err := runCommand(t, PolicyCmd(), "apply", "--resume", "pap_1"); exitCodeOf(err) != 11 {
 		t.Errorf("expired: %v", err)
 	}
+	status = "superseded"
+	if _, err := runCommand(t, PolicyCmd(), "apply", "--resume", "pap_1"); exitCodeOf(err) != 41 {
+		t.Errorf("superseded: %v", err)
+	}
 	status = "applied"
 	if _, err := runCommand(t, PolicyCmd(), "apply", "--resume", "pap_1"); err != nil {
 		t.Errorf("resume: %v", err)
@@ -324,58 +332,45 @@ func TestPolicyApply_HeldWithoutAnID(t *testing.T) {
 	}
 }
 
-func TestPolicyStatusDiffReleasesRollbackFreezeExport(t *testing.T) {
-	ps := policyGateway(t, routeMap{
-		"GET /api/policy/status": jsonReply(200, `{"status":{"management":"git","repo":"acme/policy","branch":"main","activeRelease":{"id":"rel_5","source":"git","appliedAt":"2026-10-01"},
-		 "drift":{"kind":"live","message":"changed by break-glass"},"breakGlass":{"actor":"ann@example.com","reason":"incident","expiresAt":"2026-10-02"}}}`),
-		"GET /api/policy/releases/rel_5/diff":      jsonReply(200, `{"diff":{"changes":[{"op":"changed","path":"risk.matrix.stripe","file":"policy.yaml","line":4}]}}`),
-		"GET /api/policy/releases":                 jsonReply(200, `{"releases":[{"id":"rel_5","source":"git","appliedAt":"2026-10-01","actor":"ci","commit":"abc123","classification":"tightening"}]}`),
-		"GET /api/policy/releases/rel_5":           jsonReply(200, `{"release":{"id":"rel_5","source":"git","appliedAt":"2026-10-01","actor":"ci","commit":"abc123","provenance":{"pr":"#12","approvers":["bob"]},"signed":true}}`),
-		"POST /api/policy/releases/rel_4/rollback": jsonReply(200, `{"release":{"id":"rel_6"},"revertPr":"https://git/pr/13"}`),
-		"POST /api/policy/releases/rel_3/rollback": jsonReply(200, `{"release":{"id":"rel_7"},"hint":"git revert abc123"}`),
-		"POST /api/policy/freeze":                  jsonReply(200, `{"ok":true}`),
-		"GET /api/policy/document":                 jsonReply(200, `{"version":1}`),
+func TestPolicyStatusReleasesRollbackFreezeExport(t *testing.T) {
+	policyGateway(t, routeMap{
+		"GET /api/v1/policy/status": jsonReply(200, `{"management":"git","activeRelease":{"id":"rel_5","seq":5,"source":"git","createdAt":"2026-10-01"},"repo":{"provider":"github","host":"github.com","repo":"acme/policy","branch":"main"},
+		 "drift":{"live":{"source":"break_glass","actor":"ann@example.com","at":"2026-10-02"},"repo":{"status":"drift","reason":"head moved"},"integrity":null},"breakGlass":{"until":"2026-10-02","by":"ann@example.com","reason":"incident"},"pendingApplies":2}`),
+		"GET /api/v1/policy/releases":                 jsonReply(200, `{"items":[{"id":"rel_5","seq":5,"source":"git","createdAt":"2026-10-01","active":true,"actorRef":"ci","reason":"merge"}],"nextCursor":"c2"}`),
+		"GET /api/v1/policy/releases/rel_5":           jsonReply(200, `{"release":{"id":"rel_5","seq":5,"source":"git","createdAt":"2026-10-01","active":true,"actorRef":"ci","reason":"merge","changedSections":["risk"],"rolledBackTo":null}}`),
+		"POST /api/v1/policy/releases/rel_4/rollback": jsonReply(200, `{"changed":true,"release":{"id":"rel_6"},"skippedUpstreams":["old-crm"]}`),
+		"POST /api/v1/policy/releases/rel_3/rollback": jsonReply(200, `{"changed":false,"release":{"id":"rel_5"}}`),
+		"POST /api/v1/policy/freeze":                  jsonReply(200, `{"changed":true,"release":{"id":"rel_8"}}`),
+		"GET /api/v1/policy/document":                 jsonReply(200, `{"releaseId":"rel_5","contentHash":"h","files":[{"path":"policy.yaml","content":"version: 1\n"}]}`),
 	})
 	out, err := runCommand(t, PolicyCmd(), "status")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Managed in: git (acme/policy@main)", "Active release: rel_5 (git, 2026-10-01)", "Drift: live: changed by break-glass", "Break-glass: ann@example.com until 2026-10-02: incident"} {
+	for _, want := range []string{"Managed in: git (acme/policy@main)", "Active release: rel_5 (git, 2026-10-01)", "changed outside a release by ann@example.com (break_glass)", "the repository is drift: head moved", "Break-glass: ann@example.com until 2026-10-02: incident", "2 apply(ies) waiting"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("status lacks %q:\n%s", want, out)
 		}
 	}
-	if out, err := runCommand(t, PolicyCmd(), "diff", "--live"); err != nil || !strings.Contains(out, "~ risk.matrix.stripe  policy.yaml:4") {
-		t.Errorf("diff: %q %v", out, err)
-	}
-	if _, err := runCommand(t, PolicyCmd(), "diff"); err == nil {
-		t.Error("diff without --live")
-	}
-	if out, err := runCommand(t, PolicyCmd(), "releases"); err != nil || !strings.Contains(out, "rel_5") || !strings.Contains(out, "tightening") {
+	if out, err := runCommand(t, PolicyCmd(), "releases"); err != nil || !strings.Contains(out, "rel_5") || !strings.Contains(out, "merge") || !strings.Contains(out, "--cursor c2") {
 		t.Errorf("releases: %q %v", out, err)
 	}
-	if out, err := runCommand(t, PolicyCmd(), "releases", "list"); err != nil || !strings.Contains(out, "abc123") {
+	if out, err := runCommand(t, PolicyCmd(), "releases", "list"); err != nil || !strings.Contains(out, "ci") {
 		t.Errorf("releases list: %q %v", out, err)
 	}
-	if out, err := runCommand(t, PolicyCmd(), "releases", "show", "rel_5"); err != nil || !strings.Contains(out, "pull request #12, approved by bob") || !strings.Contains(out, "signed: true") {
+	if out, err := runCommand(t, PolicyCmd(), "releases", "show", "rel_5"); err != nil || !strings.Contains(out, "changed: risk") || !strings.Contains(out, "active: true") {
 		t.Errorf("show: %q %v", out, err)
 	}
-	if out, err := runCommand(t, PolicyCmd(), "releases", "diff", "rel_5", "rel_4"); err != nil || !strings.Contains(out, "risk.matrix.stripe") {
-		t.Errorf("release diff: %q %v", out, err)
-	}
-	if got := ps.count("GET /api/policy/releases/rel_5/diff"); got != 2 {
-		t.Errorf("diff requests = %d", got)
-	}
-	for _, args := range [][]string{{"status", "--json"}, {"releases", "--json"}, {"releases", "show", "rel_5", "--json"}, {"releases", "diff", "rel_5", "rel_4", "--json"}, {"diff", "--live", "--json"}} {
+	for _, args := range [][]string{{"status", "--json"}, {"releases", "--json"}, {"releases", "show", "rel_5", "--json"}} {
 		if out, err := runCommand(t, PolicyCmd(), args...); err != nil || !strings.Contains(out, "{") {
 			t.Errorf("%v: %q %v", args, out, err)
 		}
 	}
-	if out, err := runCommand(t, PolicyCmd(), "rollback", "rel_4", "--yes"); err != nil || !strings.Contains(out, "rel_6") || !strings.Contains(out, "https://git/pr/13") {
+	if out, err := runCommand(t, PolicyCmd(), "rollback", "rel_4", "--yes"); err != nil || !strings.Contains(out, "rel_6") || !strings.Contains(out, "old-crm") {
 		t.Errorf("rollback: %q %v", out, err)
 	}
-	if out, err := runCommand(t, PolicyCmd(), "rollback", "rel_3", "--yes"); err != nil || !strings.Contains(out, "git revert abc123") {
-		t.Errorf("rollback hint: %q %v", out, err)
+	if out, err := runCommand(t, PolicyCmd(), "rollback", "rel_3", "--yes"); err != nil || !strings.Contains(out, "Nothing to roll back") {
+		t.Errorf("rollback unchanged: %q %v", out, err)
 	}
 	if _, err := runCommand(t, PolicyCmd(), "rollback", "rel_4"); err == nil {
 		t.Error("rolled back without confirmation")
@@ -383,8 +378,11 @@ func TestPolicyStatusDiffReleasesRollbackFreezeExport(t *testing.T) {
 	if out, err := runCommand(t, PolicyCmd(), "freeze", "--yes"); err != nil || !strings.Contains(out, "Frozen.") {
 		t.Errorf("freeze: %q %v", out, err)
 	}
-	if out, err := runCommand(t, PolicyCmd(), "export", "--format", "json"); err != nil || !strings.Contains(out, `"version":1`) {
+	if out, err := runCommand(t, PolicyCmd(), "export", "--format", "json"); err != nil || !strings.Contains(out, `"files"`) {
 		t.Errorf("export: %q %v", out, err)
+	}
+	if out, err := runCommand(t, PolicyCmd(), "export"); err != nil || !strings.Contains(out, "# file: policy.yaml\nversion: 1") {
+		t.Errorf("export yaml: %q %v", out, err)
 	}
 	if _, err := runCommand(t, PolicyCmd(), "export", "--format", "toml"); err == nil {
 		t.Error("bad export format")
@@ -400,12 +398,24 @@ func TestPolicyStatusDiffReleasesRollbackFreezeExport(t *testing.T) {
 	}
 }
 
-func TestPolicyExplainShowsWhereTheRuleIsWritten(t *testing.T) {
-	policyGateway(t, routeMap{"GET /api/admin/risk-policy/preview": jsonReply(200, `{"service":"salesforce","tool":"update","risk":"write","principal":"mcp_client",
-	 "decision":{"mode":"off","source":"org_tool_override","ruleId":"marketing-no-crm-writes","changeableBy":"org_admin","sourceRef":{"path":"agents.rules[marketing-no-crm-writes]","file":"zuano/agents.yaml","line":14}}}`)})
-	out, err := runCommand(t, PolicyCmd(), "explain", "salesforce", "update")
-	if err != nil || !strings.Contains(out, "decided by agents.rules[marketing-no-crm-writes] (zuano/agents.yaml:14)") {
-		t.Errorf("%q %v", out, err)
+func TestPolicyRoutesOnlyABrowserSessionMayCallSayWhereToGo(t *testing.T) {
+	policyGateway(t, routeMap{
+		"GET /api/v1/policy/status":   jsonReply(403, `{"error":"browser_session_required","message":"This needs a signed-in browser session; a token cannot do it."}`),
+		"GET /api/v1/policy/document": jsonReply(403, `{"error":"browser_session_required","message":"x"}`),
+	})
+	for _, args := range [][]string{{"status"}, {"export"}} {
+		_, err := runCommand(t, PolicyCmd(), args...)
+		if err == nil || !strings.Contains(err.Error(), "signed-in browser session") {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
+
+func TestPolicyInitRefusesAFileOutsideTheDirectory(t *testing.T) {
+	policyGateway(t, routeMap{"GET /api/v1/policy/document": jsonReply(200, `{"releaseId":null,"contentHash":"h","files":[{"path":"../escape.yaml","content":"x"}]}`)})
+	dir := filepath.Join(t.TempDir(), "p")
+	if _, err := runCommand(t, PolicyCmd(), "init", "--dir", dir, "--from-live"); err == nil || !strings.Contains(err.Error(), "outside the directory") {
+		t.Errorf("%v", err)
 	}
 }
 
@@ -427,12 +437,12 @@ func TestCISignInExchangesTheJobsOIDCToken(t *testing.T) {
 				return
 			}
 			_, _ = io.WriteString(w, `{"token":"workload-token","expiresIn":600}`)
-		case "/api/policy/status":
+		case "/api/v1/policy/freeze":
 			if r.Header.Get("Authorization") != "Bearer workload-token" {
 				w.WriteHeader(401)
 				return
 			}
-			_, _ = io.WriteString(w, `{"status":{"management":"git","activeRelease":{"id":"rel_1"}}}`)
+			_, _ = io.WriteString(w, `{"changed":true,"release":{"id":"rel_1"}}`)
 		}
 	}))
 	t.Cleanup(gw.Close)
@@ -446,8 +456,8 @@ func TestCISignInExchangesTheJobsOIDCToken(t *testing.T) {
 	t.Setenv("GITHUB_ACTIONS", "true")
 	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_URL", gw.URL+"/oidc?x=1")
 	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "reqtoken")
-	out, err := runCommand(t, PolicyCmd(), "status")
-	if err != nil || !strings.Contains(out, "rel_1") {
+	out, err := runCommand(t, PolicyCmd(), "freeze", "--yes")
+	if err != nil || !strings.Contains(out, "Frozen") {
 		t.Fatalf("github: %q %v", out, err)
 	}
 	if exchanged["provider"] != "github" || exchanged["idToken"] != "gh.jwt.token" {
@@ -459,12 +469,12 @@ func TestCISignInExchangesTheJobsOIDCToken(t *testing.T) {
 	t.Setenv("GITHUB_ACTIONS", "")
 	t.Setenv("GITLAB_CI", "true")
 	t.Setenv("ZUANO_ID_TOKEN", "bad")
-	if _, err := runCommand(t, PolicyCmd(), "status"); err == nil || !strings.Contains(err.Error(), "did not accept this job's OIDC token") || !strings.Contains(err.Error(), "repository not connected") {
+	if _, err := runCommand(t, PolicyCmd(), "freeze", "--yes"); err == nil || !strings.Contains(err.Error(), "did not accept this job's OIDC token") || !strings.Contains(err.Error(), "repository not connected") {
 		t.Errorf("rejected: %v", err)
 	}
 	t.Setenv("ZUANO_API_KEY", "")
 	t.Setenv("ZUANO_ID_TOKEN", "gl.jwt")
-	if _, err := runCommand(t, PolicyCmd(), "status"); err != nil || exchanged["provider"] != "gitlab" {
+	if _, err := runCommand(t, PolicyCmd(), "freeze", "--yes"); err != nil || exchanged["provider"] != "gitlab" {
 		t.Errorf("gitlab: %v %v", err, exchanged)
 	}
 }
@@ -481,7 +491,7 @@ func TestCISignInWithoutAToken(t *testing.T) {
 	if err != nil || !strings.Contains(out, "Plan skipped: this CI job has no OIDC token") {
 		t.Errorf("plan: %q %v", out, err)
 	}
-	if _, err := runCommand(t, PolicyCmd(), "status"); err == nil || !strings.Contains(err.Error(), "no OIDC token") {
+	if _, err := runCommand(t, PolicyCmd(), "freeze", "--yes"); err == nil || !strings.Contains(err.Error(), "no OIDC token") {
 		t.Errorf("status: %v", err)
 	}
 	t.Setenv("GITHUB_ACTIONS", "")
@@ -509,7 +519,7 @@ func TestPolicyValidate_ReadsTheGatewaysDiagnostics(t *testing.T) {
 			[]string{"firewall: unknown upstream nope"},
 		},
 	} {
-		policyGateway(t, routeMap{"POST /api/policy/validate": jsonReply(422, c.body)})
+		policyGateway(t, routeMap{"POST /api/v1/policy/validate": jsonReply(422, c.body)})
 		out, err := runCommand(t, PolicyCmd(), "validate", "--dir", good)
 		if exitCodeOf(err) != 40 {
 			t.Errorf("%s: exit %d (%v)", name, exitCodeOf(err), err)
@@ -534,7 +544,7 @@ func TestPolicyValidate_EveryDiagnosticCodeEndsWithThePolicyStatus(t *testing.T)
 		"policy_duplicate_id", "policy_too_large", "secret_in_policy", "plan_required", "policy_pack_unknown", "pack_unverified",
 		"policy_pack_invalid", "policy_pack_deny_removed", "policy_pack_remove_unknown",
 	} {
-		policyGateway(t, routeMap{"POST /api/policy/validate": jsonReply(422, `{"error":"policy_invalid","message":"m","diagnostics":[{"code":"`+code+`","message":"problem","file":"policy.yaml","line":2,"path":"a.b"}]}`)})
+		policyGateway(t, routeMap{"POST /api/v1/policy/validate": jsonReply(422, `{"error":"policy_invalid","message":"m","diagnostics":[{"code":"`+code+`","message":"problem","file":"policy.yaml","line":2,"path":"a.b"}]}`)})
 		out, err := runCommand(t, PolicyCmd(), "validate", "--dir", good)
 		if exitCodeOf(err) != 40 || !strings.Contains(out, "policy.yaml:2: problem") {
 			t.Errorf("%s: exit %d, %q, %v", code, exitCodeOf(err), out, err)

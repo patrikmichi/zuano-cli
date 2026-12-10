@@ -488,10 +488,14 @@ func (a *Agent) Run(parent context.Context) error {
 		after, kind := classifyRefusal(err)
 		switch {
 		case err == nil:
-		case errors.Is(kind, ErrRevoked):
-			a.log.Event("error", "revoked", map[string]any{"error": kind.Error()})
-			return kind
-		case errors.Is(err, ErrKeyExpired):
+		case errors.Is(kind, ErrRevoked) || errors.Is(err, ErrKeyExpired):
+			if a.recoverFromRefusedKey(ctx, errors.Join(kind, err)) {
+				continue
+			}
+			if errors.Is(kind, ErrRevoked) {
+				a.log.Event("error", "revoked", map[string]any{"error": kind.Error()})
+				return kind
+			}
 			a.log.Event("error", "key_expired", map[string]any{"error": err.Error()})
 			return err
 		default:
@@ -577,6 +581,37 @@ func (a *Agent) hasPendingKey() bool {
 	a.idMu.RLock()
 	defer a.idMu.RUnlock()
 	return a.id.Pending != nil
+}
+
+// recoverFromRefusedKey is what the agent does when the broker turns its key
+// away (revoked, unknown or expired) while a rotation's outcome is unknown: the
+// gateway may have taken the new key and retired the old one, so the pending key
+// is tried before giving up. It reports whether a key the gateway accepts is
+// now current and the connection should be tried again.
+func (a *Agent) recoverFromRefusedKey(ctx context.Context, refusal error) bool {
+	if !a.hasPendingKey() || (!errors.Is(refusal, ErrRevoked) && !errors.Is(refusal, ErrKeyExpired)) {
+		return false
+	}
+	a.idMu.Lock()
+	cp := *a.id
+	cp.Keys = append([]AgentKey(nil), a.id.Keys...)
+	a.idMu.Unlock()
+	app, err := checkAppURL(cp.AppURL)
+	if err != nil {
+		return false
+	}
+	promoted, err := cp.settlePending(ctx, a.opts.HTTP, app.String(), a.stateDir(), a.now())
+	if err != nil {
+		a.log.Event("warn", "pending_key_unsettled", map[string]any{"error": err.Error()})
+		return false
+	}
+	a.idMu.Lock()
+	a.id.Keys, a.id.Pending = cp.Keys, cp.Pending
+	a.idMu.Unlock()
+	if promoted {
+		a.log.Event("info", "rotated", map[string]any{"kid": cp.Current().KID(), "recovered": true})
+	}
+	return promoted
 }
 
 func (a *Agent) rotate(ctx context.Context) error {

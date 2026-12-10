@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -159,63 +160,6 @@ func TestSignedRequestsWithAnExpiredKeySendNothing(t *testing.T) {
 	}
 }
 
-func TestRotateKeys_KeepsTheNewKeyWhenTheIdentityCannotBeSaved(t *testing.T) {
-	app := newFakeApp(t)
-	now := time.Now()
-	old, _ := GenerateKey(now.Add(-21*24*time.Hour), 30*24*time.Hour)
-	app.key = old
-	id := &Identity{AgentID: "nag_1", NetworkID: "net_1", AppURL: app.srv.URL, Keys: []AgentKey{old}, KeyValidity: 30 * 24 * time.Hour}
-	blocker := filepath.Join(t.TempDir(), "file")
-	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	err := RotateKeys(t.Context(), http.DefaultClient, id, filepath.Join(blocker, "state"), now)
-	if err == nil {
-		t.Fatal("the save into a path under a file succeeded")
-	}
-	if id.Current().KID() == old.KID() || id.Keys[1].RetiredAt == nil {
-		t.Error("the gateway rotated the key, so the identity must hold the new one even if it could not be saved")
-	}
-}
-
-func TestAgentSwitchesToTheNewKeyEvenWhenSavingItFails(t *testing.T) {
-	up := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	defer up.Close()
-	app := newFakeApp(t)
-	var state string
-	r := newRig(t, erpTarget(up.URL, ""), func(o *AgentOptions) {
-		state = o.StateDir
-		id, err := LoadIdentity(state)
-		if err != nil {
-			t.Fatal(err)
-		}
-		id.AppURL = app.srv.URL
-		if err := id.Save(state); err != nil {
-			t.Fatal(err)
-		}
-	})
-	app.mu.Lock()
-	app.key = r.key
-	app.mu.Unlock()
-	if err := os.Chmod(state, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(state, 0o700) })
-	if f, err := os.CreateTemp(state, ".probe-*"); err == nil {
-		_ = f.Close()
-		t.Skip("the state directory stays writable here, so a failed save cannot be provoked")
-	}
-
-	r.a.RotateNow()
-	r.waitFor("the rotation", func() bool { return r.out.has("rotated") != nil })
-	if r.out.has("identity_save_failed") == nil {
-		t.Error("the failed save was not reported")
-	}
-	if kid := r.out.has("rotated")["kid"]; kid == r.key.KID() || kid == nil {
-		t.Errorf("the agent keeps signing with the key the gateway rotated out: %v", kid)
-	}
-}
-
 func TestAgentStopsWhenItsKeyIsPastExpiry(t *testing.T) {
 	var offset atomic.Int64
 	up := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
@@ -338,3 +282,114 @@ func TestRotateKeys_ARefusedRotationLeavesNothingPending(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A rotation is asked for only once the new key is on disk: a key that exists
+// only in memory is lost by a crash, and the gateway may already have retired
+// the old one.
+func TestRotateKeys_NothingIsAskedWhenTheNewKeyCannotBeSaved(t *testing.T) {
+	app, id, _, now := rotationFixture(t)
+	blocker := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := id.Current()
+	if err := RotateKeys(t.Context(), http.DefaultClient, id, filepath.Join(blocker, "state"), now); err == nil {
+		t.Fatal("the save into a path under a file succeeded")
+	}
+	app.mu.Lock()
+	asked := len(app.rotated)
+	app.mu.Unlock()
+	if asked != 0 || id.Pending != nil || id.Current().KID() != old.KID() {
+		t.Errorf("rotations asked %d, pending %v", asked, id.Pending)
+	}
+}
+
+func agentWithIdentity(t *testing.T, id *Identity, dir string) *Agent {
+	t.Helper()
+	log, err := NewLogger(io.Discard, "json", "", 0, 0, "off")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Agent{opts: AgentOptions{HTTP: http.DefaultClient, StateDir: dir, Now: time.Now}, id: id, log: log}
+}
+
+// The broker refuses the old key once the gateway has retired it; if the
+// answer to the rotation was lost, the pending key is the one that works.
+func TestAgentAuthenticatesWithThePendingKeyWhenTheOldOneIsRefused(t *testing.T) {
+	app, id, dir, now := rotationFixture(t)
+	old := id.Current()
+	lossy := &http.Client{Transport: lostAnswer{path: "/api/networks/agents/rotate"}}
+	if err := RotateKeys(t.Context(), lossy, id, dir, now); err == nil {
+		t.Fatal("the lost answer was not an error")
+	}
+	// The gateway took the new key and no longer admits the old.
+	app.mu.Lock()
+	app.key = *id.Pending
+	app.mu.Unlock()
+	restarted, err := LoadIdentity(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := agentWithIdentity(t, restarted, dir)
+	if !a.recoverFromRefusedKey(t.Context(), ErrRevoked) {
+		t.Fatal("the agent gave up with a pending key that the gateway accepts")
+	}
+	if a.identity().Pending != nil || a.identity().Current().KID() == old.KID() {
+		t.Error("the pending key was not made current")
+	}
+	if saved, _ := LoadIdentity(dir); saved == nil || saved.Pending != nil || saved.Current().KID() != a.identity().Current().KID() {
+		t.Error("the promotion was not saved")
+	}
+}
+
+func TestAgentDoesNotRecoverWhenNeitherKeyIsAccepted(t *testing.T) {
+	app, id, dir, now := rotationFixture(t)
+	lost := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/api/networks/agents/rotate" {
+			return nil, errors.New("the request never left")
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	_ = RotateKeys(t.Context(), lost, id, dir, now)
+	other, _ := GenerateKey(now, time.Hour)
+	app.mu.Lock()
+	app.key = other
+	app.mu.Unlock()
+	a := agentWithIdentity(t, id, dir)
+	if a.recoverFromRefusedKey(t.Context(), ErrRevoked) {
+		t.Error("recovered although the gateway accepts neither key")
+	}
+	if a.identity().Pending != nil {
+		t.Error("a key the gateway refuses was kept pending")
+	}
+	if a.recoverFromRefusedKey(t.Context(), ErrRevoked) {
+		t.Error("nothing is pending, so there is nothing to recover with")
+	}
+}
+
+// A crash between saving the new key and asking leaves a pending key the
+// gateway never saw; the old key keeps working and the pending one is dropped
+// without locking the agent out.
+func TestAgentAfterACrashBeforeTheRotationWasAskedKeepsItsKey(t *testing.T) {
+	_, id, dir, now := rotationFixture(t)
+	old := id.Current()
+	next, _ := GenerateKey(now, 30*24*time.Hour)
+	id.Pending = &next
+	if err := id.Save(dir); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := LoadIdentity(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := agentWithIdentity(t, restarted, dir)
+	if a.recoverFromRefusedKey(t.Context(), ErrRevoked) {
+		t.Error("a key the gateway never saw was taken for the new one")
+	}
+	if a.identity().Pending != nil || a.identity().Current().KID() != old.KID() {
+		t.Errorf("pending %v, current %s", a.identity().Pending, a.identity().Current().KID())
+	}
+	if err := RotateKeys(t.Context(), http.DefaultClient, a.identity(), dir, now); err != nil {
+		t.Errorf("rotation after the crash: %v", err)
+	}
+}

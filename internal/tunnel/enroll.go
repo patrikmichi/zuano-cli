@@ -328,11 +328,14 @@ func RotateKeys(ctx context.Context, c *http.Client, id *Identity, stateDir stri
 	if token, err = MintJWT(old, id.AgentID, app.String(), id.NetworkID, now); err != nil {
 		return err
 	}
+	// The gateway retires the old key as soon as it takes the new one, so the
+	// new key must be on disk before it is asked for: a crash after the ask
+	// would otherwise leave no key the gateway accepts.
 	id.Pending = &next
-	// A pending key that cannot be saved is still sent: the rotation then
-	// behaves as it did before pending keys, and the in-memory identity
-	// switches when the gateway answers.
-	_ = id.Save(stateDir)
+	if err := id.Save(stateDir); err != nil {
+		id.Pending = nil
+		return fmt.Errorf("the new key could not be saved, so no rotation was asked for: %w", err)
+	}
 	if err := appRequest(ctx, c, http.MethodPost, app.String()+"/api/networks/agents/rotate", token, body, &res); err != nil {
 		var refused *AppError
 		if errors.As(err, &refused) && refused.Status >= 400 && refused.Status < 500 && refused.Status != http.StatusRequestTimeout && refused.Status != http.StatusTooManyRequests {

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -18,27 +19,89 @@ import (
 // skip discovery" (bare root, help/offline-only invocations).
 func TestDiscoveryCandidate(t *testing.T) {
 	cases := []struct {
-		name string
-		args []string
-		want string
-		ok   bool
+		name  string
+		args  []string
+		want  string
+		ok    bool
+		clear bool
 	}{
-		{"empty", nil, "", false},
-		{"bare help flag", []string{"--help"}, "", false},
-		{"bare offline flag", []string{"--offline"}, "", false},
-		{"dynamic candidate", []string{"clockify", "list_time_entries"}, "clockify", true},
-		{"static candidate", []string{"login"}, "login", true},
-		{"flags before candidate", []string{"--offline", "clockify"}, "clockify", true},
-		{"double dash forces next token positional", []string{"--", "--weird-service-name"}, "--weird-service-name", true},
-		{"double dash with nothing after", []string{"--"}, "", false},
+		{"empty", nil, "", false, true},
+		{"bare help flag", []string{"--help"}, "", false, true},
+		{"bare offline flag", []string{"--offline"}, "", false, true},
+		{"dynamic candidate", []string{"clockify", "list_time_entries"}, "clockify", true, true},
+		{"static candidate", []string{"login"}, "login", true, true},
+		{"flags before candidate", []string{"--offline", "clockify"}, "clockify", true, true},
+		{"value flag takes the next word", []string{"--timeout", "90s", "slack", "list"}, "slack", true, true},
+		{"value flag with equals", []string{"--timeout=90s", "slack"}, "slack", true, true},
+		{"string flag value", []string{"--client", "acme", "slack"}, "slack", true, true},
+		{"boolean flag takes nothing", []string{"--debug", "slack"}, "slack", true, true},
+		{"flags in a row", []string{"--debug", "--timeout", "1m", "--client=acme", "slack"}, "slack", true, true},
+		{"value flag with nothing after", []string{"--timeout"}, "", false, true},
+		{"unknown flag leaves it unclear", []string{"--mystery", "slack", "list"}, "slack", true, false},
+		{"unknown short flag leaves it unclear", []string{"-q", "slack"}, "slack", true, false},
+		{"double dash forces next token positional", []string{"--", "--weird-service-name"}, "--weird-service-name", true, true},
+		{"double dash after a flag value", []string{"--timeout", "90s", "--", "slack"}, "slack", true, true},
+		{"double dash with nothing after", []string{"--"}, "", false, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, ok := discoveryCandidate(c.args)
-			if got != c.want || ok != c.ok {
-				t.Errorf("discoveryCandidate(%v) = (%q, %v), want (%q, %v)", c.args, got, ok, c.want, c.ok)
+			got, ok, clear, _ := discoveryCandidate(c.args, newRootCmd().PersistentFlags())
+			if got != c.want || ok != c.ok || clear != c.clear {
+				t.Errorf("discoveryCandidate(%v) = (%q, %v, %v), want (%q, %v, %v)", c.args, got, ok, clear, c.want, c.ok, c.clear)
 			}
 		})
+	}
+}
+
+// TestFlagValueIsNotAskedForAsAService is the case `zuano --timeout 90s slack
+// list`: the gateway is asked about slack, never about 90s.
+func TestFlagValueIsNotAskedForAsAService(t *testing.T) {
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.RawQuery)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "serviceCount": 2, "toolCount": 2, "services": []map[string]any{
+			{"id": "slack", "name": "Slack", "accessible": true, "toolCount": 1, "tools": []map[string]any{{"name": "list"}}},
+			{"id": "other", "name": "Other", "accessible": true, "toolCount": 1, "tools": []map[string]any{{"name": "x"}}},
+		}})
+	}))
+	defer srv.Close()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("ZUANO_URL", srv.URL)
+	t.Setenv("ZUANO_API_KEY", "synthetic-test-key")
+
+	root := newRootCmd()
+	if err := prepareDynamicCommands(root, []string{"--timeout", "90s", "slack", "list"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 1 || asked[0] != "service=slack" {
+		t.Errorf("asked %v", asked)
+	}
+	found := false
+	for _, c := range root.Commands() {
+		found = found || c.Name() == "slack"
+	}
+	if !found {
+		t.Error("slack was not registered")
+	}
+
+	// A flag the root does not know: its value may be the word, so the list is read and only named services are registered.
+	asked = nil
+	root = newRootCmd()
+	if err := prepareDynamicCommands(root, []string{"--mystery", "slack", "list"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 1 || asked[0] != "" {
+		t.Errorf("unclear command line asked %v, want the whole list once", asked)
+	}
+	var names []string
+	for _, c := range root.Commands() {
+		if c.Name() == "slack" || c.Name() == "other" {
+			names = append(names, c.Name())
+		}
+	}
+	if strings.Join(names, ",") != "slack" {
+		t.Errorf("registered %v, want only slack", names)
 	}
 }
 

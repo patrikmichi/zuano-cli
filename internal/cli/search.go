@@ -120,12 +120,15 @@ the catalog you have not connected; they need ` + "`" + brand.Cmd("connect") + "
 			if err := json.Unmarshal(raw, &res); err != nil {
 				return fmt.Errorf("the gateway's search answer is not readable: %w", err)
 			}
-			if len(res.Tools) == 0 && len(res.Unconnected) == 0 {
+			if len(res.Tools) == 0 && len(res.Unconnected) == 0 && len(res.Recipes) == 0 && len(res.Skills) == 0 {
 				fmt.Fprintln(out, "Nothing matched.")
 				if res.Hint != "" {
 					fmt.Fprintln(out, textsafe.Strict(res.Hint))
 				}
 				return nil
+			}
+			if len(res.Tools) == 0 && len(res.Unconnected) == 0 {
+				fmt.Fprintln(out, "No tools matched.")
 			}
 			var rows [][]string
 			for _, t := range res.Tools {

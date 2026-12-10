@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/spf13/pflag"
 	"os"
 	"os/signal"
 	"runtime/debug"
@@ -85,41 +86,83 @@ func shouldBuildDynamicCommands(cmdName, topName string, offline bool) bool {
 }
 
 // discoveryCandidate returns the first non-flag argument — the word Cobra
-// would try to resolve as a top-level command — along with whether one was
-// found at all. A bare `zuano`, `zuano --help`, or `zuano --offline` all
-// have no candidate, so callers correctly skip discovery for them without
-// needing a separate "is this a help/offline invocation" check.
-//
-// A literal "--" ends flag scanning early per POSIX convention: the token
-// immediately after it is positional even if it starts with a dash.
-func discoveryCandidate(args []string) (string, bool) {
-	for i, a := range args {
-		if a == "--" {
+// would try to resolve as a top-level command. A bare `zuano`, `zuano --help`,
+// or `zuano --offline` all have no candidate. A flag that takes a value (as
+// the root's persistent flags say: --timeout 90s, --client=acme, -t 90s) does
+// not make its value the candidate. A literal "--" ends flag scanning: the
+// token after it is positional. clear is false when a flag the root does not
+// know came first, so the word after it may be that flag's value; words then
+// lists every non-flag token.
+func discoveryCandidate(args []string, flags *pflag.FlagSet) (candidate string, ok, clear bool, words []string) {
+	clear = true
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--":
 			if i+1 < len(args) {
-				return args[i+1], true
+				return args[i+1], true, clear, append(words, args[i+1])
 			}
-			return "", false
+			return "", false, clear, words
+		case strings.HasPrefix(a, "--"):
+			name, _, hasValue := strings.Cut(a[2:], "=")
+			f := flags.Lookup(name)
+			switch {
+			case name == "help" || name == "version":
+			case f == nil:
+				clear = false
+			case !hasValue && f.NoOptDefVal == "":
+				i++
+			}
+		case strings.HasPrefix(a, "-") && len(a) > 1:
+			f := flags.ShorthandLookup(a[1:2])
+			switch {
+			case a == "-h" || a == "-v":
+			case f == nil:
+				clear = false
+			case len(a) == 2 && f.NoOptDefVal == "":
+				i++
+			}
+		default:
+			if clear && !ok {
+				return a, true, true, []string{a}
+			}
+			words = append(words, a)
+			if !ok {
+				candidate, ok = a, true
+			}
 		}
-		if strings.HasPrefix(a, "-") {
-			continue
-		}
-		return a, true
 	}
-	return "", false
+	return candidate, ok, clear, words
 }
 
 func prepareDynamicCommands(root *cobra.Command, args []string) error {
-	candidate, ok := discoveryCandidate(args)
+	candidate, ok, clear, words := discoveryCandidate(args, root.PersistentFlags())
 	if !ok {
 		return nil
 	}
 	offline := offlineFlagPresent(args)
-	if !shouldBuildDynamicCommands(candidate, candidate, offline) {
+	if clear && !shouldBuildDynamicCommands(candidate, candidate, offline) {
 		return nil
+	}
+	if !clear {
+		// Any word may be the command: a service can only be one that is not a built-in.
+		var named []string
+		for _, w := range words {
+			if shouldBuildDynamicCommands(w, w, offline) {
+				named = append(named, w)
+			}
+		}
+		if len(named) == 0 {
+			return nil
+		}
+		words = named
 	}
 	gatewayURL, err := config.GatewayURL()
 	if err != nil || gatewayURL == "" {
 		return nil // no gateway configured / corrupt config — degrade gracefully, resolved again (with a real error) at RunE time
+	}
+	if !clear {
+		return cli.BuildServiceCommandAmong(root, gatewayURL, words)
 	}
 	return cli.BuildServiceCommand(root, gatewayURL, candidate)
 }

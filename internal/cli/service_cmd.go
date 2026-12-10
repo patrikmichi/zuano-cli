@@ -504,18 +504,33 @@ func BuildServiceCommand(root *cobra.Command, gatewayURL, service string) error 
 	if !validServiceID.MatchString(service) {
 		return nil
 	}
+	return buildServiceCommands(root, gatewayURL, []string{service}, func(c *client.Client) (*IntegrationsResponse, error) {
+		return fetchService(c, service, root.Context())
+	})
+}
+
+// BuildServiceCommandAmong is for a command line whose service word cannot be
+// told apart from a flag's value: it asks for the whole list and registers
+// only the services named by one of the words.
+func BuildServiceCommandAmong(root *cobra.Command, gatewayURL string, words []string) error {
+	return buildServiceCommands(root, gatewayURL, words, func(c *client.Client) (*IntegrationsResponse, error) {
+		return fetchIntegrations(c, root.Context())
+	})
+}
+
+func buildServiceCommands(root *cobra.Command, gatewayURL string, names []string, fetch func(*client.Client) (*IntegrationsResponse, error)) error {
 	c, err := client.Resolve(gatewayURL)
 	if err != nil {
 		return nil // not logged in — skip dynamic registration
 	}
 
-	info, err := fetchService(c, service, root.Context())
+	info, err := fetch(c)
 	if err != nil || info == nil {
 		return nil // unreachable/unauthenticated — degrade gracefully
 	}
 
 	for _, svc := range info.Services {
-		if svc.ID != service || !svc.Accessible || len(svc.Tools) == 0 {
+		if !slices.Contains(names, svc.ID) || !svc.Accessible || len(svc.Tools) == 0 {
 			continue
 		}
 		serviceID := svc.ID

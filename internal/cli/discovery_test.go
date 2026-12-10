@@ -230,3 +230,12 @@ func TestSearchNothingMatchedAndJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchShowsRecipesAndSkillsWhenNoToolMatched(t *testing.T) {
+	var calls []map[string]any
+	searchGateway(t, &calls, `{"tools":[],"total":0,"recipes":[{"id":"rcp_1","title":"Send an email"}],"skills":[{"id":"res_2","name":"mail-triage"}],"query_id":"sq_1","hint":"Nothing matched."}`)
+	out, err := runCommand(t, SearchCmd(), "email", "--with", "recipes,skills")
+	if err != nil || !strings.Contains(out, "No tools matched.") || !strings.Contains(out, "Recipe rcp_1: Send an email") || !strings.Contains(out, "Skill res_2: mail-triage") || strings.Contains(out, "Nothing matched.") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}

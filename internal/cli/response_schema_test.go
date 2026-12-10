@@ -8,6 +8,7 @@ import (
 	"go/token"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -453,13 +454,21 @@ func fnSites(fset *token.FileSet, fn *ast.FuncDecl, ix typeIndex) []decodeSite {
 // once its route no longer differs, so the list can only shrink.
 var differingRoutes = []string{
 	"/api/skills/from-session",
+}
+
+// projectVariantRoutes serve two shapes from one path: a project's server key
+// gets the one the OpenAPI document describes, an organization's member the
+// one the CLI uses (the gateway's createTypedTriggerSchema,
+// createEndpointSchema and createSubscriptionSchema). The document says
+// nothing about the second, so these routes are not compared with it.
+var projectVariantRoutes = []string{
 	"POST /api/v1/triggers",
 	"POST /api/v1/webhooks/endpoints",
 	"POST /api/v1/webhooks/subscriptions",
 }
 
 func isDifferingRoute(method, path string) bool {
-	for _, d := range differingRoutes {
+	for _, d := range append(slices.Clone(differingRoutes), projectVariantRoutes...) {
 		m, p, hasMethod := strings.Cut(d, " ")
 		if !hasMethod {
 			m, p = "", d

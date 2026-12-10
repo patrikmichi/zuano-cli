@@ -90,7 +90,7 @@ func TestConnectorsImportSelectsPreviewsAndPublishes(t *testing.T) {
 		t.Errorf("an operation the description lacks: %v", err)
 	}
 	if _, err := runCommand(t, ConnectorsCmd(), "import", writeSpec(t, "p.json", petstore), "--ops", "GET /pets", "--auth-config", "ac_1"); err == nil {
-		t.Error("--auth-config was accepted")
+		t.Error("--auth-config was accepted: the flag is gone")
 	}
 }
 

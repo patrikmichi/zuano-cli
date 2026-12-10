@@ -36,10 +36,18 @@ func gatewayRoutes(t *testing.T) []gatewayRoute {
 }
 
 // unservedHits are the "METHOD /path" hits the route table has no route for.
-func unservedHits(routes []gatewayRoute, hits []string) []string {
+// A path ending in a ":verb" (:rebase, :promote, :accept) is one dynamic route
+// in the table, so the verb itself is checked against the OpenAPI document.
+func unservedHits(routes []gatewayRoute, doc openAPIDocument, hits []string) []string {
 	var missing []string
 	for _, hit := range hits {
 		method, path, _ := strings.Cut(hit, " ")
+		if strings.Contains(path[strings.LastIndex(path, "/")+1:], ":") {
+			if _, _, ok := doc.operationFor(method, path); !ok {
+				missing = append(missing, hit)
+				continue
+			}
+		}
 		served := false
 		for _, r := range routes {
 			if r.method == method && r.pattern.MatchString(path) {
@@ -65,7 +73,7 @@ func requireServedByGateway(t *testing.T, ps *packServer) {
 	for hit := range ps.hits {
 		hits = append(hits, hit)
 	}
-	missing := unservedHits(gatewayRoutes(t), hits)
+	missing := unservedHits(gatewayRoutes(t), loadOpenAPI(t), hits)
 	if len(missing) > 0 {
 		t.Errorf("the gateway serves no route for: %s", strings.Join(missing, ", "))
 	}
@@ -101,8 +109,9 @@ func TestGatewayRouteTableMatchesRoutesTheCLIDependsOn(t *testing.T) {
 func TestRouteGuardFailsForARouteTheGatewayDoesNotServe(t *testing.T) {
 	routes := gatewayRoutes(t)
 	made := []string{"GET /api/v1/made-up-route", "POST /api/made-up", "GET /api/marketplace/does/not/exist", "DELETE /api/me/sessions/x/y"}
-	real := []string{"GET /api/me/sessions", "GET /api/v1/recipes/rcp_1/stats", "POST /api/v1/recipes/rcp_1:rebase"}
-	if got := unservedHits(routes, append(append([]string{}, made...), real...)); strings.Join(got, ",") != "DELETE /api/me/sessions/x/y,GET /api/marketplace/does/not/exist,GET /api/v1/made-up-route,POST /api/made-up" {
+	made = append(made, "POST /api/v1/recipes/rcp_1:madeup", "POST /api/v1/recipe-candidates/c1:publish")
+	real := []string{"GET /api/me/sessions", "GET /api/v1/recipes/rcp_1/stats", "POST /api/v1/recipes/rcp_1:rebase", "POST /api/v1/recipes/rcp_1:promote", "POST /api/v1/recipe-candidates/c1:accept"}
+	if got := unservedHits(routes, loadOpenAPI(t), append(append([]string{}, made...), real...)); strings.Join(got, ",") != "DELETE /api/me/sessions/x/y,GET /api/marketplace/does/not/exist,GET /api/v1/made-up-route,POST /api/made-up,POST /api/v1/recipe-candidates/c1:publish,POST /api/v1/recipes/rcp_1:madeup" {
 		t.Errorf("unserved = %v", got)
 	}
 }

@@ -47,7 +47,7 @@ command line should not carry is refused, not printed.
 
 | Command | |
 |---|---|
-| `zuano connectors import <file\|url> (--list \| --ops a,b \| --suggest) [--format F] [--endpoint URL] [--slug S] [--risk tool=class:reason] [--auth-config ac_...] [--publish]` | make a draft connector from an API description |
+| `zuano connectors import <file\|url> (--list \| --ops a,b \| --suggest) [--format F] [--endpoint URL] [--slug S] [--risk tool=class:reason] [--publish]` | make a draft connector from an API description |
 | `zuano connectors list [--cursor C]` | your organisation's custom connectors |
 | `zuano connectors show <slug>` | one, with its newest version |
 | `zuano connectors versions <slug>` | its versions |
@@ -65,7 +65,7 @@ needs a reason of at least 10 characters. `--list` shows the operations and
 stops; `--ops` takes the selectors it prints (`GET /pets`); `--suggest` takes the
 ones the gateway marks as suggested. The slug comes from the API's title unless
 `--slug` is given. `--endpoint` says where GraphQL operations are posted.
-`--auth-config` is not supported: credentials are given after the draft exists.
+Credentials are given to the connector after the draft exists.
 
 Nothing is published until `--publish` or `connectors publish`, which a person
 does: an agent session is refused (exit 10, `agent_not_allowed`), and a strict

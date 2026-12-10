@@ -112,6 +112,7 @@ func TestRecipesRebaseSendsTheGatewaysBodyAndListsConflicts(t *testing.T) {
 			t.Errorf("%v accepted", args)
 		}
 	}
+	requireServedByGateway(t, gw)
 	t.Setenv("ZUANO_AGENT", "1")
 	n := gw.count("POST /api/v1/recipes/rcp_copy:rebase")
 	if _, err := runCommand(t, RecipesCmd(), "rebase", "rcp_copy", "--expected-version", "3"); exitCodeOf(err) != exitDenied || gw.count("POST /api/v1/recipes/rcp_copy:rebase") != n {

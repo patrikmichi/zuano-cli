@@ -271,6 +271,7 @@ func TestRecipesListVersionsPromoteAndSettings(t *testing.T) {
 	if b := gw.body("PUT /api/v1/org/recipe-settings", 0); len(b) != 1 || b["serveRecipes"] != "org_only" {
 		t.Errorf("settings body = %v, want serveRecipes only", b)
 	}
+	requireServedByGateway(t, gw)
 	for name, args := range map[string][]string{
 		"bad serve":      {"settings", "--serve", "some"},
 		"bad contribute": {"settings", "--contribute", "maybe"},

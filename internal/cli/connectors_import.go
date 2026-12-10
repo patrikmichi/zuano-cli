@@ -48,7 +48,7 @@ func slugOf(title string) string {
 
 func connectorsImportCmd() *cobra.Command {
 	var f approvalFlags
-	var format, slug, authConfig, endpoint string
+	var format, slug, endpoint string
 	var list, suggest, publish bool
 	var ops []string
 	var risks []string
@@ -85,9 +85,6 @@ Exit status: 60 the description is not valid, 61 its format is not supported,
 				if list {
 					return errors.New("--publish cannot be combined with --list")
 				}
-			}
-			if authConfig != "" {
-				return &ExitError{Code: 1, Msg: "this gateway attaches credentials to a connector after it is drafted, not through an auth config: give them in the dashboard under the connector"}
 			}
 			riskOverrides, err := parseRiskOverrides(risks)
 			if err != nil {
@@ -243,7 +240,6 @@ Exit status: 60 the description is not valid, 61 its format is not supported,
 	cmd.Flags().BoolVar(&suggest, "suggest", false, "Take the operations the gateway suggests")
 	cmd.Flags().StringVar(&slug, "slug", "", "Slug for the connector")
 	cmd.Flags().StringArrayVar(&risks, "risk", nil, "tool=class:reason overrides an operation's risk class; repeatable")
-	cmd.Flags().StringVar(&authConfig, "auth-config", "", "Not supported by this gateway: credentials are given after the draft is made")
 	cmd.Flags().StringVar(&endpoint, "endpoint", "", "Where GraphQL operations are posted; introspection does not carry it")
 	cmd.Flags().BoolVar(&publish, "publish", false, "Publish the draft")
 	return cmd

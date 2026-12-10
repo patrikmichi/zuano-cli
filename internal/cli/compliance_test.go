@@ -605,7 +605,32 @@ func TestListsPastThePageLimitSayTheyAreCutShortAndContinueWithCursor(t *testing
 		t.Errorf("%d pages, stderr %q", len(cursors), stderr.String())
 	}
 	cursors = nil
-	if _, err := runCommand(t, ComplianceCmd(), "exports", "list", "--cursor", "c7"); err != nil || cursors[0] != "c7" {
+	if _, err := runCommand(t, ComplianceCmd(), "exports", "list", "--cursor", "start"); err != nil || cursors[0] != "start" {
 		t.Errorf("--cursor not sent: %v %v", err, cursors)
+	}
+}
+
+func TestContinuingFromACursorSendsItOnceAndRefusesARepeatedOne(t *testing.T) {
+	var raw []string
+	repeat := false
+	complianceGateway(t, routeMap{
+		"GET /api/compliance/exports": func(_ *packServer, w http.ResponseWriter, r *http.Request) {
+			raw = append(raw, r.URL.RawQuery)
+			next := "c8"
+			if repeat {
+				next = r.URL.Query().Get("cursor")
+			}
+			_, _ = io.WriteString(w, `{"items":[{"id":"exp_1"}],"next_cursor":"`+next+`"}`)
+		},
+	})
+	if _, err := runCommand(t, ComplianceCmd(), "exports", "list", "--cursor", "c7"); err == nil && len(raw) > 0 && raw[0] != "cursor=c7" {
+		t.Errorf("query %q", raw[0])
+	}
+	if len(raw) < 2 || raw[1] != "cursor=c8" {
+		t.Errorf("queries %q", raw)
+	}
+	raw, repeat = nil, true
+	if _, err := runCommand(t, ComplianceCmd(), "exports", "list", "--cursor", "c7"); err == nil || len(raw) != 1 {
+		t.Errorf("want an error after one request: %v %q", err, raw)
 	}
 }

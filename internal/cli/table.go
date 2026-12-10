@@ -106,7 +106,7 @@ func listCommand(use, short, path, key, empty string, cols []column, extra func(
 				p += query()
 			}
 			if cursor != "" {
-				p += querySep(p) + "cursor=" + url.QueryEscape(cursor)
+				p = withCursor(p, cursor)
 			}
 			raw, rows, more, err := listAllPages(cmd.Context(), c, p, key)
 			if err != nil {
@@ -134,11 +134,12 @@ func listCommand(use, short, path, key, empty string, cols []column, extra func(
 	return cmd
 }
 
-func querySep(path string) string {
-	if strings.Contains(path, "?") {
-		return "&"
-	}
-	return "?"
+// withCursor sets the cursor query parameter of path, replacing any it has.
+func withCursor(path, cursor string) string {
+	base, query, _ := strings.Cut(path, "?")
+	q, _ := url.ParseQuery(query)
+	q.Set("cursor", cursor)
+	return base + "?" + q.Encode()
 }
 
 // warnCutShort says on standard error that a list stopped at the page limit,
@@ -159,6 +160,11 @@ const maxListPages = 50
 // row, with the cursor set only if the page limit stopped the walk.
 func listAllPages(ctx context.Context, c *client.Client, path, legacyKey string) (raw []byte, rows []map[string]any, more string, err error) {
 	seen := map[string]bool{}
+	if _, q, _ := strings.Cut(path, "?"); q != "" {
+		if v, _ := url.ParseQuery(q); v.Get("cursor") != "" {
+			seen[v.Get("cursor")] = true
+		}
+	}
 	target := path
 	pages, last := 1, ""
 	for page := 0; page < maxListPages; page++ {
@@ -184,11 +190,14 @@ func listAllPages(ctx context.Context, c *client.Client, path, legacyKey string)
 				next = *s
 			}
 		}
-		if next == "" || seen[next] {
+		if next == "" {
 			return joinedPages(raw, rows, pages, ""), rows, "", nil
 		}
+		if seen[next] {
+			return nil, nil, "", fmt.Errorf("the gateway answered with a cursor it had already given (%s); stopping so the same page is not read again", textsafe.Clean(next))
+		}
 		seen[next] = true
-		target = path + querySep(path) + "cursor=" + url.QueryEscape(next)
+		target = withCursor(path, next)
 		pages = page + 2
 		last = next
 	}

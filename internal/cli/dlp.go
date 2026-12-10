@@ -259,7 +259,7 @@ func dlpPolicyVersionsCmd() *cobra.Command {
 			}
 			path := "/api/admin/dlp/policy/versions"
 			if cursor != "" {
-				path += "?cursor=" + url.QueryEscape(cursor)
+				path = withCursor(path, cursor)
 			}
 			raw, rows, more, err := listAllPages(cmd.Context(), c, path, "versions")
 			if err != nil {

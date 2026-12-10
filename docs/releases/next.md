@@ -176,3 +176,12 @@ changed their flags or their output.
   calls are no longer taken, and every allowed call without an answer is
   reported as failed exactly once; shutdown waits for all of it, up to 10 s.
   The property names printed about a rewrite are those of the called tool.
+- The connector gives the server its own request ids and passes on only
+  answers it is waiting for, under the id it asked with. A late, repeated or
+  unasked-for answer is dropped and logged, never forwarded, and an id the
+  agent reuses cannot pick up an older call's answer. A request id still in
+  flight is refused if reused.
+- Tool calls are decided concurrently (up to 32; more are refused with a
+  JSON-RPC error), so a cancel behind a call is read while the gateway is still
+  deciding. A call cancelled before it was written is never given to the
+  server; initialize, lists and notifications keep their order.

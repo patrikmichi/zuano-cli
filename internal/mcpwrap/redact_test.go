@@ -383,6 +383,13 @@ func TestACancelIsForwardedBeforeItIsReportedAndShutdownWaitsForTheReport(t *tes
 	st := &fakeState{}
 	h := newHarness(t, gov, st)
 	h.send(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"hang"}}`)
+	for start := time.Now(); ; time.Sleep(5 * time.Millisecond) {
+		if got, _ := st.snapshot(); strings.Contains(strings.Join(got, ","), "tools/call") {
+			break
+		} else if time.Since(start) > 5*time.Second {
+			t.Fatal("the server never received the call")
+		}
+	}
 	h.send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}`)
 	select {
 	case <-entered:

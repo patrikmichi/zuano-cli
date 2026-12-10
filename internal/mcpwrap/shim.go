@@ -69,7 +69,10 @@ type Shim struct {
 
 	// mu guards everything below; calls changes only in step.
 	mu      sync.Mutex
-	pending map[string]pending
+	pending map[string]pending // by the id the server sees
+	byAgent map[string]string  // the agent's id of a request in flight, to the server's
+	nextID  int64
+	slots   chan struct{}
 	cond    *sync.Cond
 	closing bool
 	// open counts the tools/call entries in pending: calls not yet settled.
@@ -87,28 +90,39 @@ const settleWait = 10 * time.Second
 // reportWait bounds one report to the gateway.
 const reportWait = 5 * time.Second
 
-// callState is where a tools/call stands. It changes only in step, under mu.
+// callState is where a request stands. It changes only in step, under mu.
 type callState int
 
 const (
-	// deciding: registered, the gateway has been asked and has not answered.
-	deciding callState = iota
-	// sent: allowed, and given to the server. A report is owed unless the
-	// server answers.
+	// waiting: a request other than tools/call, passed to the server as it is.
+	waiting callState = iota
+	// deciding: a tools/call the gateway has been asked about.
+	deciding
+	// sending: allowed, and being written to the server.
+	sending
+	// sent: given to the server. A report is owed unless the server answers.
 	sent
 	// answering: the server answered and the result is being checked.
 	answering
-	// failing: the call is being reported as failed; the server's answer, if
-	// it ever comes, is dropped.
+	// failing: being reported as failed; the server's answer, if it ever
+	// comes, is dropped.
 	failing
 )
 
+// maxDeciding bounds the tool calls being decided at once.
+const maxDeciding = 32
+
+// pending is a request the shim has passed to the server, or is deciding to.
+// The server sees the shim's own id for it, never the agent's, so that an
+// answer can only belong to the request it was made for.
 type pending struct {
-	method string
-	tool   string
-	call   Decision
-	state  callState
-	// cancelled is set on a call still being decided when the agent gave up on it.
+	method  string
+	tool    string
+	agentID json.RawMessage
+	call    Decision
+	state   callState
+	// cancelled is set when the agent gave up on a call not yet given to the
+	// server.
 	cancelled bool
 }
 
@@ -118,29 +132,11 @@ func (s *Shim) logf(format string, args ...any) {
 	}
 }
 
-// take removes and returns what is waiting on id for a method other than
-// tools/call.
-func (s *Shim) take(id json.RawMessage) (pending, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	p, ok := s.pending[string(id)]
-	if !ok || p.method == "tools/call" {
-		return pending{}, false
-	}
-	delete(s.pending, string(id))
-	return p, true
-}
-
-func (s *Shim) put(id json.RawMessage, p pending) {
-	s.mu.Lock()
-	s.pending[string(id)] = p
-	s.mu.Unlock()
-}
-
 // Run relays until the agent or the server closes its side.
 func (s *Shim) Run(ctx context.Context) error {
 	s.toAgent, s.toChild = NewLineWriter(s.Out), NewLineWriter(s.ChildW)
-	s.pending, s.seen = map[string]pending{}, map[string]bool{}
+	s.pending, s.byAgent, s.seen = map[string]pending{}, map[string]string{}, map[string]bool{}
+	s.slots = make(chan struct{}, maxDeciding)
 	s.cond = sync.NewCond(&s.mu)
 	if err := s.Gov.Start(ctx); err != nil {
 		return err
@@ -180,83 +176,119 @@ func (s *Shim) fromAgent(ctx context.Context) error {
 		}
 		raw = checked
 		if !m.IsRequest() {
-			// The call is settled before the server is told, so its answer, if it
-			// beats the report, is already dropped.
+			// The call is settled before the server is told, so its answer, if
+			// it beats the report, is already dropped.
 			if m.Method == "notifications/cancelled" {
-				s.cancelled(m)
+				if err := s.cancelled(m); err != nil {
+					return err
+				}
+				continue
 			}
 			if err := s.toChild.Raw(raw); err != nil {
 				return err
 			}
 			continue
 		}
-		if err := s.agentRequest(ctx, m, raw); err != nil {
+		if err := s.agentRequest(ctx, m); err != nil {
 			return err
 		}
 	}
 }
 
-func (s *Shim) agentRequest(ctx context.Context, m Message, raw []byte) error {
-	switch m.Method {
-	case "initialize":
-		s.put(m.ID, pending{method: m.Method})
-		return s.toChild.Raw(dropClientCapabilities(m, raw))
-	case "tools/list":
-		s.put(m.ID, pending{method: m.Method})
-		return s.toChild.Raw(raw)
-	case "tools/call":
-		var p struct {
-			Name      string          `json:"name"`
-			Arguments json.RawMessage `json:"arguments"`
-		}
-		if json.Unmarshal(m.Params, &p) != nil || p.Name == "" {
+// forward gives the server a request under the shim's own id.
+func (s *Shim) forward(internal json.RawMessage, method string, params json.RawMessage) error {
+	return s.toChild.JSON(Message{JSONRPC: "2.0", ID: internal, Method: method, Params: params})
+}
+
+func (s *Shim) agentRequest(ctx context.Context, m Message) error {
+	in := pending{method: m.Method, agentID: m.ID, state: waiting}
+	var call struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	}
+	if m.Method == "tools/call" {
+		if json.Unmarshal(m.Params, &call) != nil || call.Name == "" {
 			return s.toAgent.JSON(errorResponse(m.ID, -32602, "tools/call needs a tool name"))
 		}
-		if !s.step(m.ID, evBegin, pending{method: m.Method, tool: p.Name}) {
-			return s.toAgent.JSON(toolResult(m.ID, true, "The call was not made: the server has stopped.", nil))
+		in.tool, in.state = call.Name, deciding
+	}
+	internal, why := s.register(in)
+	if why != "" {
+		return s.toAgent.JSON(errorResponse(m.ID, -32600, why))
+	}
+	switch m.Method {
+	case "initialize":
+		return s.forward(internal, m.Method, capabilityParams(m))
+	case "tools/call":
+		select {
+		case s.slots <- struct{}{}:
+		default:
+			s.step(internal, evDenied, pending{})
+			return s.toAgent.JSON(errorResponse(m.ID, -32000, "too many tool calls are waiting for the firewall; try again"))
 		}
-		d, err := s.Gov.Call(ctx, p.Name, p.Arguments)
-		if err != nil {
-			s.step(m.ID, evDenied, pending{})
-			s.logf("the governor failed on %s: %v", p.Name, err)
-			return s.toAgent.JSON(toolResult(m.ID, true, "The call was not made: the firewall could not decide ("+err.Error()+").", nil))
-		}
-		switch d.Kind {
-		case "allow":
-			if !s.step(m.ID, evAllowed, pending{call: d}) {
-				return nil
+		// Decided on another goroutine, so a cancel behind the call is read now.
+		go func() {
+			defer func() { <-s.slots }()
+			if err := s.decideCall(ctx, m, internal, call.Name, call.Arguments); err != nil {
+				s.logf("a call to %s could not be answered: %v", call.Name, err)
 			}
-			return s.toChild.Raw(raw)
-		case "redact":
+		}()
+		return nil
+	}
+	return s.forward(internal, m.Method, m.Params)
+}
+
+// decideCall asks the gateway about one call and carries out the answer.
+func (s *Shim) decideCall(ctx context.Context, m Message, internal json.RawMessage, name string, args json.RawMessage) error {
+	d, err := s.Gov.Call(ctx, name, args)
+	if err != nil {
+		s.step(internal, evDenied, pending{})
+		s.logf("the governor failed on %s: %v", name, err)
+		return s.toAgent.JSON(toolResult(m.ID, true, "The call was not made: the firewall could not decide ("+err.Error()+").", nil))
+	}
+	switch d.Kind {
+	case "allow", "redact":
+		params := m.Params
+		if d.Kind == "redact" {
 			// The call runs with the arguments the gateway rewrote, or not at all.
 			if !isObject(d.Arguments) {
-				if s.step(m.ID, evAllowed, pending{call: d}) {
-					s.step(m.ID, evAbandon, pending{})
+				if s.step(internal, evAllowed, pending{call: d}) {
+					s.step(internal, evAbandon, pending{})
 				}
 				return s.toAgent.JSON(toolResult(m.ID, true, "The call was not made: the firewall asked for its arguments to be changed but did not send usable changed arguments.", map[string]any{"reason": "invalid_arguments"}))
 			}
-			if !s.step(m.ID, evAllowed, pending{call: d}) {
-				return nil
-			}
-			s.logf("the firewall cleaned the arguments of %s (%s)", p.Name, cleanedSummary(d.Rules, s.changedFields(p.Name, p.Arguments, d.Arguments)))
-			return s.toChild.JSON(Message{JSONRPC: "2.0", ID: m.ID, Method: m.Method, Params: mustJSON(map[string]any{"name": p.Name, "arguments": d.Arguments})})
-		case "pending":
-			s.step(m.ID, evDenied, pending{})
-			text := "This call needs approval. " + d.Message
-			return s.toAgent.JSON(toolResult(m.ID, true, text, map[string]any{"status": "pending_approval", "approval_id": d.ApprovalID, "url": d.URL}))
-		default:
-			s.step(m.ID, evDenied, pending{})
-			text := "The firewall refused this call"
-			if d.Reason != "" {
-				text += " (" + d.Reason + ")"
-			}
-			if d.Message != "" {
-				text += ": " + d.Message
-			}
-			return s.toAgent.JSON(toolResult(m.ID, true, text, map[string]any{"reason": d.Reason}))
+			params = mustJSON(map[string]any{"name": name, "arguments": d.Arguments})
 		}
+		if !s.step(internal, evAllowed, pending{call: d}) {
+			return nil
+		}
+		if d.Kind == "redact" {
+			s.logf("the firewall cleaned the arguments of %s (%s)", name, cleanedSummary(d.Rules, s.changedFields(name, args, d.Arguments)))
+		}
+		werr := s.forward(internal, m.Method, params)
+		if s.step(internal, evSent, pending{}) && werr == nil {
+			// The agent gave up while the call was being written.
+			return s.toChild.JSON(cancelNotice(internal))
+		}
+		return werr
+	case "pending":
+		s.step(internal, evDenied, pending{})
+		text := "This call needs approval. " + d.Message
+		return s.toAgent.JSON(toolResult(m.ID, true, text, map[string]any{"status": "pending_approval", "approval_id": d.ApprovalID, "url": d.URL}))
 	}
-	return s.toChild.Raw(raw)
+	s.step(internal, evDenied, pending{})
+	text := "The firewall refused this call"
+	if d.Reason != "" {
+		text += " (" + d.Reason + ")"
+	}
+	if d.Message != "" {
+		text += ": " + d.Message
+	}
+	return s.toAgent.JSON(toolResult(m.ID, true, text, map[string]any{"reason": d.Reason}))
+}
+
+func cancelNotice(internal json.RawMessage) Message {
+	return Message{JSONRPC: "2.0", Method: "notifications/cancelled", Params: mustJSON(map[string]any{"requestId": internal})}
 }
 
 func mustJSON(v any) json.RawMessage {
@@ -264,22 +296,31 @@ func mustJSON(v any) json.RawMessage {
 	return raw
 }
 
-// dropClientCapabilities removes what lets the server ask the agent for
-// anything: sampling, elicitation and roots.
-func dropClientCapabilities(m Message, raw []byte) []byte {
+// capabilityParams is an initialize request's parameters without what lets
+// the server ask the agent for anything: sampling, elicitation and roots.
+func capabilityParams(m Message) json.RawMessage {
 	var params map[string]json.RawMessage
 	if json.Unmarshal(m.Params, &params) != nil {
-		return raw
+		return m.Params
 	}
 	var caps map[string]json.RawMessage
 	if json.Unmarshal(params["capabilities"], &caps) != nil {
-		return raw
+		return m.Params
 	}
 	for _, k := range []string{"sampling", "elicitation", "roots"} {
 		delete(caps, k)
 	}
 	params["capabilities"] = mustJSON(caps)
-	m.Params = mustJSON(params)
+	return mustJSON(params)
+}
+
+// dropClientCapabilities is the whole initialize request without them.
+func dropClientCapabilities(m Message, raw []byte) []byte {
+	params := capabilityParams(m)
+	if string(params) == string(m.Params) {
+		return raw
+	}
+	m.Params = params
 	out, err := json.Marshal(m)
 	if err != nil {
 		return raw
@@ -309,7 +350,7 @@ func (s *Shim) fromChild(ctx context.Context) error {
 				return err
 			}
 		case m.IsResponse():
-			if err := s.childResponse(ctx, m, raw); err != nil {
+			if err := s.childResponse(ctx, m); err != nil {
 				return err
 			}
 		default:
@@ -320,21 +361,20 @@ func (s *Shim) fromChild(ctx context.Context) error {
 	}
 }
 
-func (s *Shim) childResponse(ctx context.Context, m Message, raw []byte) error {
-	p, ok := s.take(m.ID)
-	if !ok {
-		var act callAction
-		p, act = s.answer(m.ID)
-		switch act {
-		case actDrop:
-			return nil
-		case actUnknown:
-			return s.toAgent.Raw(raw)
-		}
+// childResponse relays an answer the server gave, if it is one the shim is
+// waiting for under that id. Any other answer (late, repeated, for a call
+// already settled, or for nothing asked) is dropped, never passed on.
+func (s *Shim) childResponse(ctx context.Context, m Message) error {
+	internal := m.ID
+	p, act := s.answer(internal)
+	if act == actDrop {
+		s.logf("an answer from the server was dropped: nothing is waiting for it")
+		return nil
 	}
+	m.ID = p.agentID
 	switch p.method {
 	case "tools/list":
-		return s.toolsListResponse(ctx, m, raw)
+		return s.toolsListResponse(ctx, m)
 	case "tools/call":
 		isErr := len(m.Error) > 0 || resultFailed(m.Result)
 		body := m.Result
@@ -342,7 +382,7 @@ func (s *Shim) childResponse(ctx context.Context, m Message, raw []byte) error {
 			body = m.Error
 		}
 		rd, err := s.Gov.Result(ctx, p.call, p.tool, body, isErr)
-		s.step(m.ID, evSettled, pending{})
+		s.step(internal, evSettled, pending{})
 		if err != nil {
 			s.logf("the governor failed on the result of %s: %v", p.tool, err)
 			return s.toAgent.JSON(toolResult(m.ID, true, "The result was withheld: the firewall could not check it ("+err.Error()+").", nil))
@@ -360,12 +400,12 @@ func (s *Shim) childResponse(ctx context.Context, m Message, raw []byte) error {
 			return s.toAgent.JSON(toolResult(m.ID, true, text, nil))
 		}
 	}
-	return s.toAgent.Raw(raw)
+	return s.toAgent.JSON(m)
 }
 
-func (s *Shim) toolsListResponse(ctx context.Context, m Message, raw []byte) error {
+func (s *Shim) toolsListResponse(ctx context.Context, m Message) error {
 	if len(m.Error) > 0 {
-		return s.toAgent.Raw(raw)
+		return s.toAgent.JSON(m)
 	}
 	defs, rest, err := decodeDefinitions(m.Result)
 	if err != nil {

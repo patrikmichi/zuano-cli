@@ -73,17 +73,18 @@ spec:
       {{- end }}
       containers:
         - name: connector
+          {{- if .Values.image.digest }}
+          image: "{{ .Values.image.repository }}@{{ .Values.image.digest }}"
+          {{- else }}
           image: "{{ .Values.image.repository }}:{{ default .Chart.AppVersion .Values.image.tag }}"
+          {{- end }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args: ["run", "--config", "/etc/zuano-connector/config.yaml"]
           env:
             - name: ZUANO_CONNECTOR_URL
               value: {{ $url | quote }}
-            - name: ZUANO_CONNECTOR_ENROLL_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "zuano-connector.tokenSecretName" . }}
-                  key: {{ if .Values.enrollment.existingSecret }}{{ .Values.enrollment.existingSecretKey }}{{ else }}token{{ end }}
+            - name: ZUANO_CONNECTOR_ENROLL_TOKEN_FILE
+              value: /run/secrets/zuano-enrollment/token
             {{- with .Values.env }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -117,6 +118,9 @@ spec:
               mountPath: /var/lib/zuano-connector
             - name: tmp
               mountPath: /tmp
+            - name: enrollment-token
+              mountPath: /run/secrets/zuano-enrollment
+              readOnly: true
             {{- range .Values.secretMounts }}
             - name: secret-{{ .name }}
               mountPath: /run/secrets/{{ .name }}
@@ -130,6 +134,13 @@ spec:
           emptyDir:
             medium: Memory
             sizeLimit: 16Mi
+        - name: enrollment-token
+          secret:
+            secretName: {{ include "zuano-connector.tokenSecretName" . }}
+            defaultMode: 0440
+            items:
+              - key: {{ if .Values.enrollment.existingSecret }}{{ .Values.enrollment.existingSecretKey }}{{ else }}token{{ end }}
+                path: token
         {{- range .Values.secretMounts }}
         - name: secret-{{ .name }}
           secret:

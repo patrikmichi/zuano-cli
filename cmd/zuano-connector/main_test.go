@@ -455,3 +455,24 @@ func TestExitFor(t *testing.T) {
 		}
 	}
 }
+
+func TestEnrollTokenComesFromTheEnvironmentOrAMountedFile(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(file, []byte(testToken+"\n"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ZUANO_CONNECTOR_ENROLL_TOKEN", "")
+	t.Setenv("ZUANO_CONNECTOR_ENROLL_TOKEN_FILE", file)
+	if got := enrollTokenFromEnv(); got != testToken {
+		t.Errorf("from the file: %q", got)
+	}
+	t.Setenv("ZUANO_CONNECTOR_ENROLL_TOKEN", "nxt_direct")
+	if got := enrollTokenFromEnv(); got != "nxt_direct" {
+		t.Errorf("the variable comes first: %q", got)
+	}
+	t.Setenv("ZUANO_CONNECTOR_ENROLL_TOKEN", "")
+	t.Setenv("ZUANO_CONNECTOR_ENROLL_TOKEN_FILE", file+".missing")
+	if got := enrollTokenFromEnv(); got != "" {
+		t.Errorf("a missing file gave %q", got)
+	}
+}

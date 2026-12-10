@@ -244,12 +244,15 @@ func TestHelmChartRequiredValuesAndExistingSecret(t *testing.T) {
 	}
 	ss := find(docs, "StatefulSet")
 	c := dig(ss, "spec", "template", "spec", "containers").([]any)[0].(map[string]any)
-	env := c["env"].([]any)
+	for _, e := range c["env"].([]any) {
+		if name, _ := e.(map[string]any)["name"].(string); strings.Contains(name, "TOKEN") && name != "ZUANO_CONNECTOR_ENROLL_TOKEN_FILE" {
+			t.Errorf("the token is in the environment as %s", name)
+		}
+	}
 	var ref string
-	for _, e := range env {
-		m := e.(map[string]any)
-		if m["name"] == "ZUANO_CONNECTOR_ENROLL_TOKEN" {
-			ref, _ = dig(m, "valueFrom", "secretKeyRef", "name").(string)
+	for _, v := range dig(ss, "spec", "template", "spec", "volumes").([]any) {
+		if dig(v, "name") == "enrollment-token" {
+			ref, _ = dig(v, "secret", "secretName").(string)
 		}
 	}
 	if ref != "enrolment" {
@@ -261,5 +264,34 @@ func TestHelmChartRequiredValuesAndExistingSecret(t *testing.T) {
 	mounts, _ := yaml.Marshal(c["volumeMounts"])
 	if !strings.Contains(string(mounts), "/run/secrets/erp") {
 		t.Errorf("mounts:\n%s", mounts)
+	}
+}
+
+func TestHelmChartKeepsTheHealthPortAndTheTokenPrivate(t *testing.T) {
+	docs := renderChart(t, "enrollment.token="+testToken)
+	np := find(docs, "NetworkPolicy")
+	if np == nil {
+		t.Fatal("no NetworkPolicy")
+	}
+	if ing, _ := dig(np, "spec", "ingress").([]any); len(ing) != 0 {
+		t.Errorf("the health and metrics port is open by default: %v", ing)
+	}
+	docs = renderChart(t, "enrollment.token="+testToken, "networkPolicy.metricsFrom[0].podSelector.matchLabels.app=prometheus")
+	ing, _ := dig(find(docs, "NetworkPolicy"), "spec", "ingress").([]any)
+	if len(ing) != 1 || dig(ing[0], "from") == nil {
+		t.Errorf("ingress = %v", ing)
+	}
+	if find(renderChart(t, "enrollment.token="+testToken, "networkPolicy.enabled=false"), "NetworkPolicy") != nil {
+		t.Error("a disabled policy was rendered")
+	}
+	ss := find(docs, "StatefulSet")
+	c := dig(ss, "spec", "template", "spec", "containers").([]any)[0].(map[string]any)
+	if got, _ := c["image"].(string); strings.Contains(got, "@") {
+		t.Errorf("image = %s", got)
+	}
+	docs = renderChart(t, "enrollment.token="+testToken, "image.digest=sha256:"+strings.Repeat("a", 64))
+	c = dig(find(docs, "StatefulSet"), "spec", "template", "spec", "containers").([]any)[0].(map[string]any)
+	if got, _ := c["image"].(string); !strings.HasSuffix(got, "@sha256:"+strings.Repeat("a", 64)) || strings.Contains(got, ":latest") {
+		t.Errorf("image = %s", got)
 	}
 }

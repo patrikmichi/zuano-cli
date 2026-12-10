@@ -15,7 +15,7 @@ agent itself.
 | Tarball | Download `zuano-connector-<os>-<arch>.tar.gz`, check it with `cosign verify-blob` against `SHA256SUMS.txt`, unpack `zuano-connector` into `/usr/local/bin`. |
 | `.deb` / `.rpm` | `apt install ./zuano-connector_<version>_<arch>.deb`. Creates the `zuano-connector` user, `/var/lib/zuano-connector`, and the systemd unit (not started). |
 | Docker | `docker run -d --restart unless-stopped -v zuano-connector:/var/lib/zuano-connector -v /etc/zuano-connector:/etc/zuano-connector:ro -e ZUANO_CONNECTOR_ENROLL_TOKEN=nxt_... -e ZUANO_CONNECTOR_URL=https://<gateway> ghcr.io/patrikmichi/zuano-connector:<version>` |
-| Kubernetes | `helm install zuano-connector deploy/helm/zuano-connector --set enrollment.url=https://<gateway> --set enrollment.token=nxt_... --set config.network=net_...` with your targets under `config.targets`. Two pods by default, one volume each, a PodDisruptionBudget, anti-affinity and probes. |
+| Kubernetes | `helm install zuano-connector deploy/helm/zuano-connector --set enrollment.url=https://<gateway> --set enrollment.token=nxt_... --set config.network=net_...` with your targets under `config.targets`. Two pods by default, one volume each, a PodDisruptionBudget, anti-affinity and probes. The enrollment token is mounted as a file (`ZUANO_CONNECTOR_ENROLL_TOKEN_FILE`), not set in the environment. A NetworkPolicy admits nothing to the health and metrics port (9464, which listens on every pod address for the kubelet) except the peers in `networkPolicy.metricsFrom`; set `image.digest` to run an image by digest. |
 
 Linux and Windows get the same binary; the Windows config is
 `%ProgramData%\Zuano\connector\config.yaml`. Verify releases with the
@@ -42,7 +42,7 @@ agent connects but receives nothing until an administrator approves it
 
 | Command | |
 |---|---|
-| `zuano-connector enroll --token --url [--name] [--config] [--state-dir]` | enroll; the token and address may come from `ZUANO_CONNECTOR_ENROLL_TOKEN` and `ZUANO_CONNECTOR_URL`, and `--token -` reads the token from standard input, so it stays out of the process list |
+| `zuano-connector enroll --token --url [--name] [--config] [--state-dir]` | enroll; the token and address may come from `ZUANO_CONNECTOR_ENROLL_TOKEN` (or a file named by `ZUANO_CONNECTOR_ENROLL_TOKEN_FILE`) and `ZUANO_CONNECTOR_URL`, and `--token -` reads the token from standard input, so it stays out of the process list |
 | `zuano-connector run [--health-addr] [--config] [--state-dir]` | connect and serve; a container with a token in its environment enrolls itself on first start |
 | `zuano-connector status [--json]` | state, agent, network, allowlist hash, in-flight count, last error, key age |
 | `zuano-connector check [--print] [--hints]` | validate the config offline: schema, DNS, address rules, TLS handshakes, commands, secret references. `--print` shows the config with literal secrets hidden; `--hints` is the only part that contacts the gateway |

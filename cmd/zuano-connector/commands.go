@@ -41,6 +41,22 @@ func fail(stderr io.Writer, err error) int {
 	return exitFor(err)
 }
 
+// enrollTokenFromEnv reads the enrollment token from the environment, or from
+// the file ZUANO_CONNECTOR_ENROLL_TOKEN_FILE names: a mounted secret keeps the
+// token out of the process environment, which `docker inspect`, crash dumps and
+// child processes can read.
+func enrollTokenFromEnv() string {
+	if t := os.Getenv("ZUANO_CONNECTOR_ENROLL_TOKEN"); t != "" {
+		return t
+	}
+	if path := os.Getenv("ZUANO_CONNECTOR_ENROLL_TOKEN_FILE"); path != "" {
+		if raw, err := os.ReadFile(path); err == nil {
+			return strings.TrimSpace(string(raw))
+		}
+	}
+	return ""
+}
+
 // enrollInput is where `enroll --token -` reads the token from; tests replace it.
 var enrollInput io.Reader = os.Stdin
 
@@ -48,7 +64,7 @@ func cmdEnroll(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	var c common
 	fs := flag.NewFlagSet("enroll", flag.ContinueOnError)
 	c.bind(fs)
-	token := fs.String("token", os.Getenv("ZUANO_CONNECTOR_ENROLL_TOKEN"), "enrollment token (nxt_...), or - to read it from standard input; or ZUANO_CONNECTOR_ENROLL_TOKEN. A token given as an argument is visible in the process list")
+	token := fs.String("token", enrollTokenFromEnv(), "enrollment token (nxt_...), or - to read it from standard input; or ZUANO_CONNECTOR_ENROLL_TOKEN, or the file named by ZUANO_CONNECTOR_ENROLL_TOKEN_FILE. A token given as an argument is visible in the process list")
 	appURL := fs.String("url", firstEnv("ZUANO_CONNECTOR_URL", "ZUANO_URL"), "address of the gateway; or ZUANO_CONNECTOR_URL")
 	name := fs.String("name", "", "label shown in the dashboard (default: the host name)")
 	if ok, code := parse(fs, args, stderr); !ok {
@@ -103,7 +119,7 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	exe, _ := os.Executable()
 	opts := tunnel.AgentOptions{ConfigPath: c.config, StateDir: c.stateDir, Stdout: stdout, Executable: exe}
 	// A container started with a token enrolls itself on first start.
-	if token, appURL := os.Getenv("ZUANO_CONNECTOR_ENROLL_TOKEN"), firstEnv("ZUANO_CONNECTOR_URL", "ZUANO_URL"); token != "" && appURL != "" {
+	if token, appURL := enrollTokenFromEnv(), firstEnv("ZUANO_CONNECTOR_URL", "ZUANO_URL"); token != "" && appURL != "" {
 		state := c.resolveStateDir()
 		if _, ierr := tunnel.LoadIdentity(state); errors.Is(ierr, tunnel.ErrNotEnrolled) {
 			if _, eerr := tunnel.Enroll(ctx, tunnel.EnrollOptions{AppURL: appURL, Token: token, StateDir: state, ConfigPath: c.config}); eerr != nil {

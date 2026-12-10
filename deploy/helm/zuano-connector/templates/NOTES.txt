@@ -1,0 +1,3 @@
+{{- if not .Values.image.digest }}
+The image is referenced by tag ({{ default .Chart.AppVersion .Values.image.tag }}), which can be moved to other contents. Set image.digest to sha256:... to pin it.
+{{- end }}

@@ -5,8 +5,10 @@ replicaCount: 2
 
 image:
   repository: ghcr.io/patrikmichi/zuano-connector
-  # Defaults to the chart's appVersion.
+  # Defaults to the chart's appVersion. A tag can be moved to different
+  # contents; set digest (sha256:...) to run exactly the image you reviewed.
   tag: ""
+  digest: ""
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
@@ -64,6 +66,22 @@ podAnnotations: {}
 serviceAccount:
   create: true
   name: ""
+
+# The health and metrics port (/healthz, /readyz, /metrics) listens on every
+# address of the pod so the kubelet can probe it, so by default nothing else may
+# reach it: a NetworkPolicy admits only the peers listed in metricsFrom (for
+# example the namespace and pods of your Prometheus). The kubelet's probes are
+# not affected. egress, when set, is the list of egress rules to enforce; leave
+# it empty to leave outgoing traffic alone (the connector must reach the
+# gateway, the broker and its targets). Needs a CNI that enforces policies.
+networkPolicy:
+  enabled: true
+  metricsFrom: []
+#  - namespaceSelector:
+#      matchLabels: {kubernetes.io/metadata.name: monitoring}
+#    podSelector:
+#      matchLabels: {app.kubernetes.io/name: prometheus}
+  egress: []
 
 metrics:
   # Annotate pods for Prometheus scraping of /metrics.

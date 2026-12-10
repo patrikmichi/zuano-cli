@@ -31,18 +31,18 @@ func sessionFile(t *testing.T) string {
 func sessionRoutes(extStatuses ...string) routeMap {
 	n := 0
 	return routeMap{
-		"GET /api/skills/from-session/consent":                 jsonReply(200, `{"statementVersion":"v1","text":"I may share this."}`),
-		"POST /api/skills/from-session/captures":               jsonReply(201, `{"captureId":"cap_1","turns":3,"toolCalls":1,"expiresAt":"2026-10-23","redaction":{"counts":{"secret":2},"placeholders":3}}`),
-		"POST /api/skills/from-session/captures/cap_1/extract": jsonReply(202, `{"extractionId":"ext_1","jobId":"job_1"}`),
+		"GET /api/skills/from-session/consent":                 jsonReply(200, `{"version":"v1","text":"I may share this."}`),
+		"POST /api/skills/from-session/captures":               jsonReply(201, `{"capture":{"id":"cap_1","source":"claude_code","via":"cli","status":"ready","goal":null,"bytes":900,"turns":3,"tool_calls":1,"redaction":{"counts":{"secret":2},"placeholders":3},"injection_flagged":true,"consented":true,"intended_mode":null,"intended_skill_id":null,"expires_at":"2026-10-23","created_at":"2026-10-16"},"extraction":null}`),
+		"POST /api/skills/from-session/captures/cap_1/extract": jsonReply(202, `{"id":"ext_1","capture_id":"cap_1","mode":"new_skill","target_resource_id":null,"status":"queued","proposal":null,"error":null,"error_class":null,"created_at":"2026-10-16","finished_at":null}`),
 		"GET /api/skills/from-session/extractions/ext_1": func(_ *packServer, w http.ResponseWriter, _ *http.Request) {
-			st := "ready"
+			st := "succeeded"
 			if n < len(extStatuses) {
 				st = extStatuses[n]
 			}
 			n++
-			_, _ = io.WriteString(w, `{"extraction":{"id":"ext_1","status":"`+st+`","error":"model failed","injectionFlag":true,"proposal":{"name":"deploy-check","description":"Checks a deploy","connectors":["github"],"cases":[{"k":1},{"k":2}],"warnings":["thin transcript"]}}}`)
+			_, _ = io.WriteString(w, `{"id":"ext_1","capture_id":"cap_1","mode":"new_skill","target_resource_id":null,"status":"`+st+`","error":"model failed","error_class":"model","created_at":"2026-10-16","finished_at":null,"proposal":{"name":"deploy-check","title":"Deploy check","description":"Checks a deploy","instructions":"Do the checks.","requires":{"connectors":[{"slug":"github"}]},"cases":[{"k":1},{"k":2}],"warnings":[{"code":"single_session","detail":"thin transcript"}],"provenance":{"turnsUsed":[1],"promptVersion":"p","model":"m","derived":[]}}}`)
 		},
-		"POST /api/skills/from-session/extractions/ext_1/accept": jsonReply(200, `{"resourceId":"res_1","versionId":"rv_1","setId":"set_1","catalogUrl":"/skills/res_1"}`),
+		"POST /api/skills/from-session/extractions/ext_1/accept": jsonReply(200, `{"mode":"eval_cases","resource_id":"res_1","version_id":"rv_1","set_id":"set_1","cases_added":2}`),
 	}
 }
 
@@ -93,8 +93,8 @@ func TestFromSession_UploadsOnlyTheRedactedSession(t *testing.T) {
 	}
 	b := ps.body("POST /api/skills/from-session/captures", 0)
 	sess := b["session"].(map[string]any)
-	if b["source"] != "claude_code" || b["clientRedacted"] != true || b["consent"].(map[string]any)["statementVersion"] != "v1" ||
-		b["turnRange"].(map[string]any)["to"] != float64(2) || sess["redaction"].(map[string]any)["clientRedacted"] != true || len(sess["turns"].([]any)) != 2 {
+	if b["source"] != "claude_code" || b["clientRedacted"] != nil || b["consent"].(map[string]any)["statement_version"] != "v1" ||
+		b["turn_range"].(map[string]any)["to"] != float64(2) || sess["redaction"].(map[string]any)["clientRedacted"] != true || len(sess["turns"].([]any)) != 2 {
 		t.Errorf("body = %s", raw)
 	}
 	if e := ps.body("POST /api/skills/from-session/captures/cap_1/extract", 0); e["mode"] != "new_skill" {
@@ -108,21 +108,21 @@ func TestFromSession_UploadsOnlyTheRedactedSession(t *testing.T) {
 }
 
 func TestFromSession_WaitAcceptAndThen(t *testing.T) {
-	ps := sessionGateway(t, sessionRoutes("queued", "running", "ready"))
+	ps := sessionGateway(t, sessionRoutes("queued", "running", "succeeded"))
 	out, err := runCommand(t, SkillCmd(), "from-session", sessionFile(t), "--consent", "--wait", "--accept", "--then", "evals-optimize", "--into", "pr-triage", "--set", "set_9")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	for _, want := range []string{"Proposal deploy-check", "connectors: github", "2 eval cases", "warning: thin transcript", "looks like instructions", "Accepted. The draft is private to you and not published."} {
+	for _, want := range []string{"Proposal deploy-check", "connectors: github", "2 eval cases", "warning: single_session: thin transcript", "looks like instructions", "Accepted. The draft is private to you and not published."} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
 	}
-	if e := ps.body("POST /api/skills/from-session/captures/cap_1/extract", 0); e["mode"] != "eval_cases" || e["targetResourceId"] != "pr-triage" || e["setId"] != "set_9" {
+	if e := ps.body("POST /api/skills/from-session/captures/cap_1/extract", 0); e["mode"] != "eval_cases" || e["target_resource_id"] != "pr-triage" || e["set_id"] != nil || len(e) != 2 {
 		t.Errorf("extract = %v", e)
 	}
 	a := ps.body("POST /api/skills/from-session/extractions/ext_1/accept", 0)
-	if a["then"] != "evals_optimize" || a["mode"] != "eval_cases" || a["targetResourceId"] != "pr-triage" || a["proposal"].(map[string]any)["name"] != "deploy-check" {
+	if a["then"] != "evals_optimize" || a["mode"] != "eval_cases" || a["target_resource_id"] != "pr-triage" || a["set_id"] != "set_9" || a["proposal"].(map[string]any)["name"] != "deploy-check" {
 		t.Errorf("accept = %v", a)
 	}
 	if ps.count("GET /api/skills/from-session/extractions/ext_1") != 3 {
@@ -154,7 +154,7 @@ func TestFromSession_RunsAndMCPSessionsAreReadByTheGateway(t *testing.T) {
 	if _, err := runCommand(t, SkillCmd(), "from-session", "crn_k3j2h1", "--consent"); err != nil {
 		t.Fatal(err)
 	}
-	if b := ps.body("POST /api/skills/from-session/captures", 0); b["source"] != "agent_run" || b["runId"] != "crn_k3j2h1" || b["session"] != nil {
+	if b := ps.body("POST /api/skills/from-session/captures", 0); b["source"] != "agent_run" || b["run_id"] != "crn_k3j2h1" || b["session"] != nil {
 		t.Errorf("run body = %v", b)
 	}
 	if _, err := runCommand(t, SkillCmd(), "from-session", "mcp-session:abc"); exitCodeOf(err) != 2 || !strings.Contains(err.Error(), "--goal") {
@@ -163,7 +163,7 @@ func TestFromSession_RunsAndMCPSessionsAreReadByTheGateway(t *testing.T) {
 	if _, err := runCommand(t, SkillCmd(), "from-session", "mcp-session:abc", "--consent", "--goal", "close the books", "--redact-term", "acme"); err != nil {
 		t.Fatal(err)
 	}
-	if b := ps.body("POST /api/skills/from-session/captures", 1); b["source"] != "mcp_session" || b["sessionRef"] != "abc" || b["goal"] != "close the books" || b["redactTerms"].([]any)[0] != "acme" {
+	if b := ps.body("POST /api/skills/from-session/captures", 1); b["source"] != "mcp_session" || b["session_ref"] != "abc" || b["goal"] != "close the books" || b["redact_terms"].([]any)[0] != "acme" {
 		t.Errorf("mcp body = %v", b)
 	}
 	if _, err := runCommand(t, SkillCmd(), "from-session", "crn_k3j2h1", "--show-redacted"); exitCodeOf(err) != 2 {
@@ -358,12 +358,12 @@ func TestFromSession_OpenCodeSessionsAreExported(t *testing.T) {
 
 func TestFromSession_ListShowDiscard(t *testing.T) {
 	ps := sessionGateway(t, routeMap{
-		"GET /api/skills/from-session/captures":          jsonReply(200, `{"captures":[{"id":"cap_1","source":"claude_code","status":"extracted","expiresAt":"2026-10-23","skill":{"id":"res_1","name":"deploy-check"}},{"id":"cap_2","source":"markdown","status":"received","expiresAt":"2026-10-24"}]}`),
-		"GET /api/skills/from-session/captures/cap_1":    jsonReply(200, `{"capture":{"id":"cap_1","source":"claude_code","status":"extracted","expiresAt":"2026-10-23","turns":12,"toolCalls":4,"redaction":{"counts":{"secret":2,"email":0,"ip":1}}}}`),
+		"GET /api/skills/from-session/captures":          jsonReply(200, `{"captures":[{"id":"cap_1","source":"claude_code","via":"cli","status":"extracted","goal":null,"bytes":1,"turns":3,"tool_calls":1,"redaction":{},"injection_flagged":false,"consented":true,"intended_mode":"eval_cases","intended_skill_id":"res_1","expires_at":"2026-10-23","created_at":"2026-10-16"},{"id":"cap_2","source":"markdown","via":"cli","status":"received","goal":null,"bytes":1,"turns":1,"tool_calls":0,"redaction":{},"injection_flagged":false,"consented":true,"intended_mode":"new_skill","intended_skill_id":null,"expires_at":"2026-10-24","created_at":"2026-10-17"}]}`),
+		"GET /api/skills/from-session/captures/cap_1":    jsonReply(200, `{"capture":{"id":"cap_1","source":"claude_code","status":"extracted","expires_at":"2026-10-23","turns":12,"tool_calls":4,"redaction":{"counts":{"secret":2,"email":0,"ip":1}}}}`),
 		"DELETE /api/skills/from-session/captures/cap_1": jsonReply(200, `{"ok":true}`),
 	})
 	out, err := runCommand(t, SkillCmd(), "from-session", "list")
-	if err != nil || !strings.Contains(out, "cap_1") || !strings.Contains(out, "deploy-check") || !strings.Contains(out, "cap_2") {
+	if err != nil || !strings.Contains(out, "cap_1") || !strings.Contains(out, "cases for res_1") || !strings.Contains(out, "new skill") || !strings.Contains(out, "cap_2") {
 		t.Errorf("list: %q %v", out, err)
 	}
 	out, err = runCommand(t, SkillCmd(), "from-session", "show", "cap_1")

@@ -41,3 +41,8 @@ changed their flags or their output.
   - `registry install` picks the server's source itself; `--source` names it
     when more than one lists it; `registry show` prints how many remote
     addresses an entry has instead of the addresses.
+- **`zuano skill from-session`** reads and sends the gateway's own capture,
+  consent and extraction documents. A drafting job is finished when its status
+  is `succeeded`; `--set` is sent when the draft is accepted, not when drafting
+  starts. `from-session list` shows what each capture is for (`cases for <skill>`
+  or `new skill`) instead of the skill's name.

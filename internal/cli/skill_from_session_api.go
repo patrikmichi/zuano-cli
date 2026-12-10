@@ -27,28 +27,39 @@ const sessionAPI = "/api/skills/from-session"
 // consentStatement is the text a person accepts before a transcript leaves
 // the machine; the gateway owns the words and their version.
 type consentStatement struct {
-	Version string `json:"statementVersion"`
+	Version string `json:"version"`
 	Text    string `json:"text"`
 }
 
+// captureReport is what the gateway answers an upload with: the capture and
+// what was removed from it.
 type captureReport struct {
-	CaptureID string `json:"captureId"`
+	CaptureID string
 	Redaction struct {
 		Counts       map[string]int `json:"counts"`
 		Placeholders int            `json:"placeholders"`
-	} `json:"redaction"`
-	Turns     int    `json:"turns"`
-	ToolCalls int    `json:"toolCalls"`
-	ExpiresAt string `json:"expiresAt"`
+	}
+	Turns          int
+	ToolCalls      int
+	ExpiresAt      string
+	InjectionFlags bool
 }
 
 type proposalDoc struct {
-	Name         string          `json:"name"`
-	Description  string          `json:"description"`
-	Instructions string          `json:"instructions"`
-	Connectors   []string        `json:"connectors"`
-	Cases        json.RawMessage `json:"cases"`
-	Warnings     []string        `json:"warnings"`
+	Name         string `json:"name"`
+	Title        string `json:"title"`
+	Description  string `json:"description"`
+	Instructions string `json:"instructions"`
+	Requires     struct {
+		Connectors []struct {
+			Slug string `json:"slug"`
+		} `json:"connectors"`
+	} `json:"requires"`
+	Cases    json.RawMessage `json:"cases"`
+	Warnings []struct {
+		Code   string `json:"code"`
+		Detail string `json:"detail"`
+	} `json:"warnings"`
 }
 
 func (p proposalDoc) caseCount() int {
@@ -57,12 +68,16 @@ func (p proposalDoc) caseCount() int {
 	return len(cases)
 }
 
+// extractionDoc is a drafting job as the gateway reports it; the proposal is
+// kept as sent, so accepting returns exactly what was proposed.
 type extractionDoc struct {
-	ID            string      `json:"id"`
-	Status        string      `json:"status"`
-	Error         string      `json:"error"`
-	Proposal      proposalDoc `json:"proposal"`
-	InjectionFlag bool        `json:"injectionFlag"`
+	ID            string          `json:"id"`
+	Status        string          `json:"status"`
+	Error         string          `json:"error"`
+	ErrorClass    string          `json:"error_class"`
+	RawProposal   json.RawMessage `json:"proposal"`
+	Proposal      proposalDoc     `json:"-"`
+	InjectionFlag bool            `json:"-"`
 }
 
 // sessionPollDelay is how long to wait between checks of an extraction, and
@@ -100,16 +115,30 @@ func uploadCapture(ctx context.Context, c *client.Client, body map[string]any) (
 	case !r.ok():
 		return captureReport{}, r.failure()
 	}
-	var rep captureReport
-	if err := json.Unmarshal(r.Body, &rep); err != nil || rep.CaptureID == "" {
+	var doc struct {
+		Capture struct {
+			ID        string `json:"id"`
+			Turns     int    `json:"turns"`
+			ToolCalls int    `json:"tool_calls"`
+			ExpiresAt string `json:"expires_at"`
+			Injection bool   `json:"injection_flagged"`
+			Redaction struct {
+				Counts       map[string]int `json:"counts"`
+				Placeholders int            `json:"placeholders"`
+			} `json:"redaction"`
+		} `json:"capture"`
+	}
+	if err := json.Unmarshal(r.Body, &doc); err != nil || doc.Capture.ID == "" {
 		return captureReport{}, errors.New("the gateway did not return a capture id")
 	}
+	rep := captureReport{CaptureID: doc.Capture.ID, Turns: doc.Capture.Turns, ToolCalls: doc.Capture.ToolCalls, ExpiresAt: doc.Capture.ExpiresAt, InjectionFlags: doc.Capture.Injection}
+	rep.Redaction.Counts, rep.Redaction.Placeholders = doc.Capture.Redaction.Counts, doc.Capture.Redaction.Placeholders
 	return rep, nil
 }
 
 func startExtraction(cmd *cobra.Command, c *client.Client, captureID string, body map[string]any) (string, error) {
 	var res struct {
-		ExtractionID string `json:"extractionId"`
+		ExtractionID string `json:"id"`
 	}
 	if _, err := gatewayWrite(cmd, c, false, http.MethodPost, sessionAPI+"/captures/"+url.PathEscape(captureID)+"/extract", body, &res); err != nil {
 		return "", err
@@ -125,24 +154,26 @@ func startExtraction(cmd *cobra.Command, c *client.Client, captureID string, bod
 func waitExtraction(ctx context.Context, c *client.Client, id string, total time.Duration) (extractionDoc, error) {
 	deadline := time.Now().Add(total)
 	for {
-		var doc struct {
-			Extraction extractionDoc `json:"extraction"`
-		}
+		var doc extractionDoc
 		if _, err := gatewayJSON(ctx, c, http.MethodGet, sessionAPI+"/extractions/"+url.PathEscape(id), nil, &doc); err != nil {
 			return extractionDoc{}, err
 		}
-		switch doc.Extraction.Status {
-		case "ready":
-			return doc.Extraction, nil
-		case "failed", "superseded":
-			msg := textsafe.Clean(doc.Extraction.Error)
+		switch doc.Status {
+		case "succeeded":
+			_ = json.Unmarshal(doc.RawProposal, &doc.Proposal)
+			return doc, nil
+		case "failed", "cancelled", "superseded":
+			msg := textsafe.Clean(doc.Error)
 			if msg == "" {
-				msg = doc.Extraction.Status
+				msg = textsafe.Clean(doc.ErrorClass)
 			}
-			return doc.Extraction, fmt.Errorf("extraction %s: %s", textsafe.Clean(id), msg)
+			if msg == "" {
+				msg = doc.Status
+			}
+			return doc, fmt.Errorf("extraction %s: %s", textsafe.Clean(id), msg)
 		}
 		if time.Now().After(deadline) {
-			return doc.Extraction, &ExitError{Code: exitPending, Msg: fmt.Sprintf("extraction %s is still running; check it with `zuano skill from-session show`", textsafe.Clean(id))}
+			return doc, &ExitError{Code: exitPending, Msg: fmt.Sprintf("extraction %s is still running; check it with `zuano skill from-session show`", textsafe.Clean(id))}
 		}
 		select {
 		case <-ctx.Done():
@@ -155,8 +186,8 @@ func waitExtraction(ctx context.Context, c *client.Client, id string, total time
 // sessionUpload is the request for a normalized, redacted local session.
 func sessionUpload(s *transcripts.Session, consentVersion string, turnRange [2]int) map[string]any {
 	return map[string]any{
-		"source": s.Source, "session": s, "clientRedacted": true,
-		"consent":   map[string]any{"statementVersion": consentVersion},
-		"turnRange": map[string]any{"from": turnRange[0], "to": turnRange[1]},
+		"source": s.Source, "session": s,
+		"consent":    map[string]any{"statement_version": consentVersion},
+		"turn_range": map[string]any{"from": turnRange[0], "to": turnRange[1]},
 	}
 }

@@ -681,12 +681,12 @@ Routes under `/api/skills/from-session` (Bearer, personal session).
 
 | Route | Request and response |
 |---|---|
-| `GET /consent` | `{"statementVersion", "text"}`: the words a person accepts before an upload |
-| `POST /captures` | one of `{"source": "agent_run", "runId"}`, `{"source": "mcp_session", "sessionRef", "goal"}`, or `{"source": FORMAT, "session": SESSION, "clientRedacted": true, "turnRange": {"from", "to"}}`; each with `"consent": {"statementVersion"}` and optional `"redactTerms"`. Answers `201` `{"captureId", "turns", "toolCalls", "expiresAt", "redaction": {"counts", "placeholders"}}`; `413` too large (exit 22); `422` unparseable with a message (exit 2) |
-| `POST /captures/{id}/extract` | `{"mode": "new_skill\|eval_cases", "targetResourceId"?, "setId"?}` answers `{"extractionId", "jobId"}` |
-| `GET /extractions/{id}` | `{"extraction": {"id", "status": "queued\|running\|ready\|failed\|superseded", "error"?, "injectionFlag", "proposal": {"name", "description", "instructions", "connectors": [slug], "cases": [], "warnings": []}}}` |
-| `POST /extractions/{id}/accept` | `{"proposal", "mode", "targetResourceId"?, "setId"?, "then"?: "evals\|evals_optimize"}` answers `{"resourceId", "versionId", "setId", "catalogUrl"}` |
-| `GET /captures`, `GET /captures/{id}`, `DELETE /captures/{id}` | `{"captures": [{"id", "source", "status", "createdAt", "expiresAt", "skill"?: {"id", "name"}}]}`; `{"capture": {...row, "turns", "toolCalls", "redaction": {"counts"}}}` |
+| `GET /consent` | `{"version", "text"}`: the words a person accepts before an upload |
+| `POST /captures` | one of `{"source": "agent_run", "run_id"}`, `{"source": "mcp_session", "session_ref", "goal"}`, or `{"source": FORMAT, "session": SESSION, "turn_range": {"from", "to"}}`; each with `"consent": {"statement_version"}` and optional `"redact_terms"`. Answers `201` `{"capture": CAPTURE, "extraction": null}`; `413` too large (exit 22); `422` unparseable with a message (exit 2) |
+| `POST /captures/{id}/extract` | `{"mode": "new_skill\|eval_cases", "target_resource_id"?}` answers `202` with the extraction (`{"id", "status", ...}`) |
+| `GET /extractions/{id}` | `{"id", "capture_id", "mode", "status": "queued\|running\|succeeded\|failed\|cancelled\|superseded", "proposal": {"name", "title", "description", "instructions", "requires": {"connectors": [{"slug"}]}, "cases": [], "warnings": [{"code", "detail"}], "provenance"}\|null, "error", "error_class"}` |
+| `POST /extractions/{id}/accept` | `{"proposal", "mode", "target_resource_id"?, "set_id"?, "then"?: "evals\|evals_optimize"}` answers `201` `{"mode", "resource_id", "version_id", "set_id", "cases_added", ...}` |
+| `GET /captures`, `GET /captures/{id}`, `DELETE /captures/{id}` | `{"captures": [CAPTURE]}`; `{"capture": CAPTURE, "session", "extraction"}`; `CAPTURE` is `{"id", "source", "via", "status", "goal", "bytes", "turns", "tool_calls", "redaction": {"counts", "placeholders"}, "injection_flagged", "consented", "intended_mode", "intended_skill_id", "expires_at", "created_at"}` |
 
 `SESSION` is `zuano.session/v1`: `{"format", "source", "agent"?, "title"?,
 "startedAt"?, "endedAt"?, "cwdHint"?, "turns": [{"i", "role": "user\|assistant\|tool",

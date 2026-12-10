@@ -452,9 +452,7 @@ func fnSites(fset *token.FileSet, fn *ast.FuncDecl, ix typeIndex) []decodeSite {
 // gateway's schema does not have. A listed prefix hides the differences of its
 // route from the tests below; each entry fails TestDifferingRoutesStillDiffer
 // once its route no longer differs, so the list can only shrink.
-var differingRoutes = []string{
-	"/api/skills/from-session",
-}
+var differingRoutes = []string{}
 
 // projectVariantRoutes serve two shapes from one path: a project's server key
 // gets the one the OpenAPI document describes, an organization's member the

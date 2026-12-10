@@ -146,12 +146,12 @@ func runFromSession(cmd *cobra.Command, arg string, o fromSessionOpts) error {
 	var session *transcripts.Session
 	switch {
 	case src.runID != "":
-		body["source"], body["runId"] = "agent_run", src.runID
+		body["source"], body["run_id"] = "agent_run", src.runID
 	case src.sessionRef != "":
 		if o.goal == "" {
 			return &ExitError{Code: exitSessionUsage, Msg: "mcp-session:<ref> needs --goal, because the trace has no conversation"}
 		}
-		body["source"], body["sessionRef"], body["goal"] = "mcp_session", src.sessionRef, o.goal
+		body["source"], body["session_ref"], body["goal"] = "mcp_session", src.sessionRef, o.goal
 	default:
 		session = src.session
 		if err := session.Trim(o.fromTurn, o.toTurn); err != nil {
@@ -184,9 +184,9 @@ func runFromSession(cmd *cobra.Command, arg string, o fromSessionOpts) error {
 	if session != nil {
 		body = sessionUpload(session, stmt.Version, [2]int{o.fromTurn, o.toTurn})
 	}
-	body["consent"] = map[string]any{"statementVersion": stmt.Version}
+	body["consent"] = map[string]any{"statement_version": stmt.Version}
 	if len(terms) > 0 && session == nil {
-		body["redactTerms"] = terms
+		body["redact_terms"] = terms
 	}
 	cap, err := uploadCapture(cmd.Context(), c, body)
 	if err != nil {
@@ -200,10 +200,7 @@ func runFromSession(cmd *cobra.Command, arg string, o fromSessionOpts) error {
 	mode := map[bool]string{false: "new_skill", true: "eval_cases"}[o.into != ""]
 	ext := map[string]any{"mode": mode}
 	if o.into != "" {
-		ext["targetResourceId"] = o.into
-		if o.set != "" {
-			ext["setId"] = o.set
-		}
+		ext["target_resource_id"] = o.into
 	}
 	extID, err := startExtraction(cmd, c, cap.CaptureID, ext)
 	if err != nil {
@@ -217,16 +214,17 @@ func runFromSession(cmd *cobra.Command, arg string, o fromSessionOpts) error {
 	if err != nil {
 		return err
 	}
-	result["proposal"] = e.Proposal
+	e.InjectionFlag = cap.InjectionFlags
+	result["proposal"] = e.RawProposal
 	if !o.jsonOut {
 		printProposal(out, e)
 	}
 	if o.accept {
-		acceptBody := map[string]any{"proposal": e.Proposal, "mode": mode}
+		acceptBody := map[string]any{"proposal": e.RawProposal, "mode": mode}
 		if o.into != "" {
-			acceptBody["targetResourceId"] = o.into
+			acceptBody["target_resource_id"] = o.into
 			if o.set != "" {
-				acceptBody["setId"] = o.set
+				acceptBody["set_id"] = o.set
 			}
 		}
 		if then != "" {
@@ -422,12 +420,16 @@ func printRedacted(out io.Writer, s *transcripts.Session, jsonOut bool) error {
 func printProposal(out io.Writer, e extractionDoc) {
 	p := e.Proposal
 	fmt.Fprintf(out, "\nProposal %s\n  %s\n", textsafe.Clean(p.Name), textsafe.Clean(p.Description))
-	if len(p.Connectors) > 0 {
-		fmt.Fprintf(out, "  connectors: %s\n", textsafe.Clean(strings.Join(p.Connectors, ", ")))
+	if len(p.Requires.Connectors) > 0 {
+		slugs := make([]string, 0, len(p.Requires.Connectors))
+		for _, c := range p.Requires.Connectors {
+			slugs = append(slugs, c.Slug)
+		}
+		fmt.Fprintf(out, "  connectors: %s\n", textsafe.Clean(strings.Join(slugs, ", ")))
 	}
 	fmt.Fprintf(out, "  %d eval cases\n", p.caseCount())
 	for _, w := range p.Warnings {
-		fmt.Fprintf(out, "  warning: %s\n", textsafe.Clean(w))
+		fmt.Fprintf(out, "  warning: %s\n", textsafe.Clean(strings.TrimSpace(w.Code+": "+w.Detail)))
 	}
 	if e.InjectionFlag {
 		fmt.Fprintln(out, "  warning: the session contains text that looks like instructions to a model; read it before accepting")
@@ -435,15 +437,13 @@ func printProposal(out io.Writer, e extractionDoc) {
 }
 
 type captureRow struct {
-	ID        string `json:"id"`
-	Source    string `json:"source"`
-	Status    string `json:"status"`
-	CreatedAt string `json:"createdAt"`
-	ExpiresAt string `json:"expiresAt"`
-	Skill     *struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
-	} `json:"skill"`
+	ID              string  `json:"id"`
+	Source          string  `json:"source"`
+	Status          string  `json:"status"`
+	CreatedAt       string  `json:"created_at"`
+	ExpiresAt       string  `json:"expires_at"`
+	IntendedMode    *string `json:"intended_mode"`
+	IntendedSkillID *string `json:"intended_skill_id"`
 }
 
 func sessionListCmd() *cobra.Command {
@@ -474,11 +474,14 @@ func sessionListCmd() *cobra.Command {
 				return nil
 			}
 			tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-			fmt.Fprintln(tw, "CAPTURE\tSOURCE\tSTATUS\tEXPIRES\tSKILL")
+			fmt.Fprintln(tw, "CAPTURE\tSOURCE\tSTATUS\tEXPIRES\tFOR")
 			for _, r := range doc.Captures {
 				skill := "-"
-				if r.Skill != nil {
-					skill = textsafe.Clean(r.Skill.Name)
+				switch {
+				case r.IntendedSkillID != nil:
+					skill = "cases for " + textsafe.Clean(*r.IntendedSkillID)
+				case r.IntendedMode != nil:
+					skill = textsafe.Clean(strings.ReplaceAll(*r.IntendedMode, "_", " "))
 				}
 				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", textsafe.Clean(r.ID), textsafe.Clean(r.Source), textsafe.Clean(r.Status), textsafe.Clean(r.ExpiresAt), skill)
 			}
@@ -507,7 +510,7 @@ func sessionShowCmd() *cobra.Command {
 				Capture struct {
 					captureRow
 					Turns     int `json:"turns"`
-					ToolCalls int `json:"toolCalls"`
+					ToolCalls int `json:"tool_calls"`
 					Redaction struct {
 						Counts map[string]int `json:"counts"`
 					} `json:"redaction"`

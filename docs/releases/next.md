@@ -56,7 +56,7 @@ changed their flags or their output.
   - `publish` publishes the newest version, or `--version N`.
   - `show`, `list`, `versions` and `disable` read and use the gateway's own
     fields. `list --cursor` pages.
-  - `export` says the gateway does not support it yet.
+  - `export` prints the connector, version and definition, `--version N` picks one, and the paths the gateway left out as credentials are listed on standard error.
 - **MCP firewall audit** of locally screened results now lists the findings
   (at most 50 per entry). It sent a count, which the gateway refused, so those
   audit batches were never recorded.

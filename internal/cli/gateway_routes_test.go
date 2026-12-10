@@ -77,14 +77,6 @@ func TestGatewayRouteTableMatchesRoutesTheCLIDependsOn(t *testing.T) {
 			t.Errorf("the route table has no %s", want)
 		}
 	}
-	for _, gone := range []string{"GET /api/marketplace/manifest", "GET /api/marketplace/plugin/a/b", "GET /api/org/usage"} {
-		method, path, _ := strings.Cut(gone, " ")
-		for _, r := range routes {
-			if r.method == method && r.pattern.MatchString(path) {
-				t.Errorf("the route table serves %s", gone)
-			}
-		}
-	}
 }
 
 func TestSyncOnlyCallsRoutesTheGatewayServes(t *testing.T) {

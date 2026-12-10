@@ -1387,9 +1387,7 @@ this client's decisions. The refusal codes `spec_invalid`, `spec_unsupported`,
 | `GET /api/v1/connectors/drafts/{slug}/versions` | `{"current_version", "versions": [VERSION]}` |
 | `PUT /api/v1/connectors/drafts/{slug}/status` | `{"enabled": false}`; answers `{"connector"}` |
 
-`connectors export` needs `GET /api/v1/connectors/drafts/{slug}/export` (the
-connector's definition as JSON, secrets left out), which the gateway does not
-have yet; the command says so.
+| `GET /api/v1/connectors/drafts/{slug}/export?version=` | `{"connector", "version", "definition", "redacted": [{"path", "reason"}]}`; secrets are never in `definition` |
 
 Pages the CLI opens (no API call): `/workflows/{id}` (turn on, pre-approve),
 `/approvals/{id}` for a held step.

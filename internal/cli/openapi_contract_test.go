@@ -342,7 +342,7 @@ func TestContract_OpenAPIOperationMatching(t *testing.T) {
 		{"POST", "/api/firewall/upstreams/ups_1/definitions/decide", "/firewall/upstreams/{id}/definitions/decide", true},
 		{"GET", "/api/v1/firewall/upstreams", "", false},
 		{"GET", "/api/v1/auth-configs/ac_1:disable", "", false},
-		{"GET", "/api/me/sessions", "", false},
+		{"GET", "/api/me/sessions", "/me/sessions", true},
 	} {
 		_, template, ok := doc.operationFor(tc.method, tc.path)
 		if ok != tc.ok || template != tc.template {

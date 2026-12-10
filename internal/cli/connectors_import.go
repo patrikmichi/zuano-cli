@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -561,10 +562,14 @@ func connectorsDisableCmd() *cobra.Command {
 func connectorsExportCmd() *cobra.Command {
 	var f approvalFlags
 	var outFile string
+	var version int
 	cmd := &cobra.Command{
 		Use:   "export <slug>",
 		Short: "Export a custom connector as JSON; secrets are never in it",
-		Args:  cobra.ExactArgs(1),
+		Long: `Prints the connector, the version exported and its definition. Anything that
+looks like a credential has been left out by the gateway; the paths it removed
+are listed on standard error.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slug, err := connectorSlug(args[0])
 			if err != nil {
@@ -574,9 +579,25 @@ func connectorsExportCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			raw, err := builderRequest(cmd, c, true, http.MethodGet, connectorsAPI+"/drafts/"+url.PathEscape(slug)+"/export", nil, nil)
+			path := connectorsAPI + "/drafts/" + url.PathEscape(slug) + "/export"
+			if cmd.Flags().Changed("version") {
+				if version < 1 {
+					return errors.New("--version must be 1 or more")
+				}
+				path += "?version=" + strconv.Itoa(version)
+			}
+			var doc struct {
+				Redacted []struct {
+					Path   string `json:"path"`
+					Reason string `json:"reason"`
+				} `json:"redacted"`
+			}
+			raw, err := builderRequest(cmd, c, true, http.MethodGet, path, nil, &doc)
 			if err != nil {
-				return unsupportedYet(err, "exporting a custom connector")
+				return err
+			}
+			for _, r := range doc.Redacted {
+				fmt.Fprintf(cmd.ErrOrStderr(), "left out %s (%s)\n", textsafe.Clean(r.Path), textsafe.Clean(r.Reason))
 			}
 			if outFile == "" {
 				printRaw(cmd.OutOrStdout(), raw)
@@ -592,5 +613,6 @@ func connectorsExportCmd() *cobra.Command {
 	f.bind(cmd, "Unused: the connector is always JSON")
 	_ = cmd.Flags().MarkHidden("json")
 	cmd.Flags().StringVar(&outFile, "out", "", "Write to a file instead of the terminal")
+	cmd.Flags().IntVar(&version, "version", 0, "A version other than the newest")
 	return cmd
 }

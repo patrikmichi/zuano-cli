@@ -167,9 +167,7 @@ func gatewayPathUses(t *testing.T) []routeUse {
 // serve yet; each command that uses one says so instead of failing on a 404.
 // An entry fails TestPendingGatewayRoutesAreStillMissing as soon as the route
 // is in gateway-routes.txt, so the list cannot outlive the gap.
-var pendingGatewayRoutes = []string{
-	"GET /api/v1/connectors/drafts/{}/export",
-}
+var pendingGatewayRoutes = []string{}
 
 func pendingRoutes() []gatewayRoute {
 	var out []gatewayRoute

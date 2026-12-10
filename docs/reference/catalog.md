@@ -53,7 +53,7 @@ command line should not carry is refused, not printed.
 | `zuano connectors versions <slug>` | its versions |
 | `zuano connectors publish <slug> [--version N]` | make the newest version (or N) the live one |
 | `zuano connectors disable <slug> [--yes]` | stop offering its tools |
-| `zuano connectors export <slug> [--out F]` | the connector as JSON; secrets are never in it |
+| `zuano connectors export <slug> [--version N] [--out F]` | the connector and its definition as JSON; anything that looks like a credential is left out and listed on standard error |
 
 `import` accepts OpenAPI 3, Swagger 2, a Postman collection, a GraphQL schema
 (SDL or introspection) and a Google discovery document; `--format auto` finds

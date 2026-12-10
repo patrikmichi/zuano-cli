@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -217,11 +218,27 @@ func TestCustomConnectorCommands(t *testing.T) {
 	}
 }
 
-func TestConnectorExportSaysWhenTheGatewayCannotDoIt(t *testing.T) {
-	ps := a2aGateway(t, routeFns{})
-	ps.lenient = true
-	_, err := runCommand(t, ConnectorsCmd(), "export", "pets")
-	if err == nil || !strings.Contains(err.Error(), "does not support exporting a custom connector yet") {
-		t.Errorf("%v", err)
+func TestConnectorExportPrintsTheDefinitionAndSaysWhatWasLeftOut(t *testing.T) {
+	var query string
+	gw := a2aGateway(t, routeFns{
+		"GET /api/v1/connectors/drafts/pets/export": func(_ *packServer, w http.ResponseWriter, r *http.Request) {
+			query = r.URL.RawQuery
+			jsonReply(200, `{"connector":{"slug":"pets","service":"custom-pets","status":"published","current_version":2,"spec":{"kind":"openapi","url":null},"watch":false,"created_at":"2026-11-01T00:00:00.000Z","updated_at":"2026-11-02T00:00:00.000Z"},"version":{"version":2,"state":"published","definition_hash":"h","selection":[],"risk_overrides":{},"warnings":[],"created_at":"2026-11-01T00:00:00.000Z","published_by":null,"published_at":null},"definition":{"tools":[]},"redacted":[{"path":"definition.headers.Authorization","reason":"credential_header"}]}`)(nil, w, r)
+		},
+	})
+	_ = gw
+	cmd := ConnectorsCmd()
+	var out, errOut bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+	cmd.SetArgs([]string{"export", "pets", "--version", "2"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if query != "version=2" || !strings.Contains(out.String(), `"definition"`) || !strings.Contains(errOut.String(), "left out definition.headers.Authorization (credential_header)") {
+		t.Errorf("query %q\nout %s\nerr %s", query, out.String(), errOut.String())
+	}
+	if _, err := runCommand(t, ConnectorsCmd(), "export", "pets", "--version", "0"); err == nil {
+		t.Error("version 0 accepted")
 	}
 }

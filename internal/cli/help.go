@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/patrikmichi/zuano-cli/internal/brand"
 )
 
 // HelpToolsCmd returns the `zuano help-tools [service]` cobra command.
@@ -37,9 +39,17 @@ Examples:
 				return err
 			}
 
-			c := resolveClient(gURL)
+			c, err := resolveClient(gURL)
+			if err != nil {
+				return err
+			}
 
-			info, err := fetchIntegrations(c)
+			var info *IntegrationsResponse
+			if len(args) == 1 {
+				info, err = fetchService(c, args[0], cmd.Context())
+			} else {
+				info, err = fetchIntegrations(c, cmd.Context())
+			}
 			if err != nil {
 				return fmt.Errorf("fetch integrations: %w", err)
 			}
@@ -47,8 +57,8 @@ Examples:
 				// Not authenticated / gateway unreachable — degrade gracefully
 				// rather than hard-failing (mirrors fetchIntegrations' 401
 				// contract: nil info, nil error).
-				fmt.Println("No accessible services found.")
-				fmt.Println("You can still use: zuano services")
+				fmt.Fprintln(cmd.OutOrStdout(), "No accessible services found.")
+				fmt.Fprintln(cmd.OutOrStdout(), "You can still use: zuano services")
 				return nil
 			}
 
@@ -80,8 +90,8 @@ Examples:
 				// here, in the filtered `targets` slice — so THIS is the
 				// check that must gate the fallback message.
 				if len(targets) == 0 {
-					fmt.Println("No accessible services found.")
-					fmt.Println("You can still use: zuano services")
+					fmt.Fprintln(cmd.OutOrStdout(), "No accessible services found.")
+					fmt.Fprintln(cmd.OutOrStdout(), "You can still use: zuano services")
 					return nil
 				}
 			}
@@ -91,20 +101,23 @@ Examples:
 				if !svc.Accessible {
 					accessNote = "  (no access)"
 				}
-				fmt.Printf("\n%s (%d tools)%s\n", svc.ID, len(svc.Tools), accessNote)
-				fmt.Println(strings.Repeat("-", 40))
+				fmt.Fprintf(cmd.OutOrStdout(), "\n%s (%d tools)%s\n", svc.ID, len(svc.Tools), accessNote)
+				fmt.Fprintln(cmd.OutOrStdout(), strings.Repeat("-", 40))
 				for _, tool := range svc.Tools {
 					if tool.Description != "" {
-						fmt.Printf("  %-35s  %s\n", tool.Name, tool.Description)
+						fmt.Fprintf(cmd.OutOrStdout(), "  %-35s  %s\n", tool.Name, tool.Description)
 					} else {
-						fmt.Printf("  %s\n", tool.Name)
+						fmt.Fprintf(cmd.OutOrStdout(), "  %s\n", tool.Name)
 					}
 				}
+			}
+			if len(args) == 0 && info.Next != "" {
+				fmt.Fprintf(cmd.OutOrStdout(), "\nThe gateway listed only the first services. Name one (`%s <service>`) or find tools with `%s`.\n", brand.Cmd("help-tools"), brand.Cmd("search <what you want to do>"))
 			}
 			return nil
 		},
 	}
 
-	cmd.Flags().StringVar(&gatewayURL, "gateway-url", "", "Gateway URL (default: $GATEWAY_URL, config, or built-in default)")
+	cmd.Flags().StringVar(&gatewayURL, "gateway-url", "", "Gateway URL (default: $ZUANO_URL, then the config file)")
 	return cmd
 }

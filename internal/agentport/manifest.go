@@ -5,20 +5,21 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-
 	"errors"
 	"fmt"
-	"github.com/patrikmichi/zuano-cli/internal/config"
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/patrikmichi/zuano-cli/internal/agentport/txn"
+	"github.com/patrikmichi/zuano-cli/internal/brand"
 )
 
 // ArtifactKind discriminates which canonical IR a ManifestEntry records —
 // Skill (the only kind that existed before this field) or Agent. A single
-// manifest file holds entries of both kinds, discriminated by this field,
-// rather than a parallel ledger — simpler and preserves the one-lock
-// invariant (withManifestLock).
+// manifest file holds entries of
+// both kinds, discriminated by this field, rather than a parallel ledger —
+// simpler and preserves the one-lock invariant (withManifestLock).
 type ArtifactKind string
 
 const (
@@ -45,11 +46,41 @@ type ManifestEntry struct {
 	TargetPaths    map[string]string `json:"targetPaths"` // relative file path -> sha256 hex digest
 	Timestamp      time.Time         `json:"timestamp"`
 	Provenance     Provenance        `json:"provenance"`
+	// ProjectRoot records the absolute working directory Write/WriteAgent
+	// ran from, for a Scope: project entry only (empty for Scope: user,
+	// which has one destination per provider regardless of CWD).
+	// Rollback refuses a project-scope entry whose ProjectRoot is empty or
+	// doesn't match the current working directory; see
+	// verifyProjectRollbackTarget in preflight.go.
+	ProjectRoot string `json:"projectRoot,omitempty"`
+	// TransactionID links this entry back to the txn.Journal that produced
+	// it — `zuano history`/`zuano recover` evidence, and the backup this
+	// entry's bytes were staged from before being written (empty for
+	// entries recorded before the transaction engine existed).
+	TransactionID string `json:"transactionId,omitempty"`
+	// FileModes carries each TargetPaths file's mode (a hash alone
+	// can't tell rollback whether a script needs 0755 restored). Keyed
+	// identically to TargetPaths; absent/missing keys default to 0644.
+	FileModes map[string]uint32 `json:"fileModes,omitempty"`
 }
 
-// Manifest is the on-disk ledger shape: a flat, append-only list of entries.
+// manifestSchemaVersion is bumped only when the on-disk Manifest shape
+// changes incompatibly. A manifest written by a newer zuano build must
+// never be silently misread (and then rewritten, corrupting it) by an
+// older one — LoadManifest refuses anything newer than this. Absent
+// (0) on disk means "schema v1, predates this field" — the same
+// zero-value-is-legacy convention Kind already uses.
+const manifestSchemaVersion = 1
+
+// ErrFutureManifestSchema means the manifest was written by a newer zuano
+// version than this build understands.
+var ErrFutureManifestSchema = errors.New("manifest uses a newer schema than this " + brand.Name + " build supports — upgrade " + brand.Name + " before running any mutating command")
+
+// Manifest is the on-disk ledger shape: a flat, append-only list of
+// entries, plus its own schema version for the downgrade guard above.
 type Manifest struct {
-	Entries []ManifestEntry `json:"entries"`
+	SchemaVersion int             `json:"schemaVersion,omitempty"`
+	Entries       []ManifestEntry `json:"entries"`
 }
 
 // normalizeManifestKinds sets Kind to KindSkill on every entry whose Kind
@@ -67,9 +98,13 @@ func normalizeManifestKinds(m *Manifest) {
 // manifestPath returns ~/.config/zuano/agentport-manifest.json, creating the
 // parent directory if necessary.
 func manifestPath() (string, error) {
-	dir, err := config.Dir()
+	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("resolve home directory: %w", err)
+	}
+	dir := filepath.Join(home, ".config", brand.Name)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("create config dir %s: %w", dir, err)
 	}
 	return filepath.Join(dir, "agentport-manifest.json"), nil
 }
@@ -92,6 +127,9 @@ func LoadManifest() (Manifest, error) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return Manifest{}, fmt.Errorf("parse manifest %s: %w", path, err)
 	}
+	if m.SchemaVersion > manifestSchemaVersion {
+		return Manifest{}, fmt.Errorf("%w: %s has schema %d, this build supports up to %d", ErrFutureManifestSchema, path, m.SchemaVersion, manifestSchemaVersion)
+	}
 	normalizeManifestKinds(&m)
 	return m, nil
 }
@@ -110,6 +148,7 @@ func SaveManifest(m Manifest) error {
 	if err != nil {
 		return err
 	}
+	m.SchemaVersion = manifestSchemaVersion
 	raw, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal manifest: %w", err)
@@ -224,6 +263,54 @@ func RecordEntry(entry ManifestEntry) error {
 	})
 }
 
+// Manifest updates a transaction owes are recorded in its journal, so a crash
+// between the files and the manifest is finished forward by `zuano recover`.
+// Replaying one must change nothing the second time.
+const (
+	recordFinalizer = "agentport-record"
+	removeFinalizer = "agentport-remove"
+)
+
+func init() {
+	txn.RegisterFinalizer(recordFinalizer, func(raw json.RawMessage) error {
+		var entry ManifestEntry
+		if err := json.Unmarshal(raw, &entry); err != nil {
+			return fmt.Errorf("decode the pending manifest entry: %w", err)
+		}
+		return recordEntryOnce(entry)
+	})
+	txn.RegisterFinalizer(removeFinalizer, func(raw json.RawMessage) error {
+		var id string
+		if err := json.Unmarshal(raw, &id); err != nil {
+			return fmt.Errorf("decode the pending manifest removal: %w", err)
+		}
+		if err := RemoveEntry(id); err != nil && !errors.Is(err, ErrNoSuchEntry) {
+			return err
+		}
+		return nil
+	})
+}
+
+// ErrNoSuchEntry means no manifest entry has the given id.
+var ErrNoSuchEntry = errors.New("no such manifest entry")
+
+// recordEntryOnce records entry unless an entry with its id is already there.
+func recordEntryOnce(entry ManifestEntry) error {
+	return withManifestLock(func() error {
+		m, err := LoadManifest()
+		if err != nil {
+			return err
+		}
+		for _, e := range m.Entries {
+			if e.ID == entry.ID {
+				return nil
+			}
+		}
+		m.Entries = append(m.Entries, entry)
+		return SaveManifest(m)
+	})
+}
+
 // newEntryID returns a unique manifest entry id: a nanosecond timestamp
 // plus 4 random bytes (collision-proof enough for a local, single-machine,
 // append-only ledger; no need for a full UUID dependency).
@@ -270,7 +357,7 @@ func LastEntryOfKind(m Manifest, kind ArtifactKind) (ManifestEntry, bool) {
 // LastEntryFor returns the most recent entry matching name+provider+scope+
 // kind (scanning from the end), or ok=false if none match. Used by
 // `zuano skill list --provenance` to join manifest provenance onto
-// discovered skills. kind-aware: a skill entry and an agent
+// discovered skills. Kind-aware: a skill entry and an agent
 // entry can legitimately share name+provider+scope (e.g. a "reviewer"
 // skill and a "reviewer" agent both targeting claude/user) without one
 // masking the other.
@@ -302,7 +389,7 @@ func RemoveEntry(id string) error {
 			out = append(out, e)
 		}
 		if !found {
-			return fmt.Errorf("no manifest entry with id %q", id)
+			return fmt.Errorf("%w with id %q", ErrNoSuchEntry, id)
 		}
 		m.Entries = out
 		return SaveManifest(m)
@@ -312,8 +399,8 @@ func RemoveEntry(id string) error {
 // RemoveEntriesFor deletes every entry matching name+provider+scope+kind,
 // returning the count removed (0 if none matched — not an error, so
 // callers like `skill uninstall` can treat "no manifest record" as a
-// harmless no-op rather than a failure). kind-aware, for the same reason
-// as LastEntryFor: uninstalling a skill must never remove an
+// harmless no-op rather than a failure). Kind-aware, for the
+// same reason as LastEntryFor: uninstalling a skill must never remove an
 // agent entry (or vice versa) that happens to share name+provider+scope.
 func RemoveEntriesFor(name string, provider ProviderID, scope Scope, kind ArtifactKind) (int, error) {
 	var removed int

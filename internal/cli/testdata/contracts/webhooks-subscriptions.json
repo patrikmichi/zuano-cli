@@ -1,0 +1,1 @@
+{"items":[{"id":"whs_p9o8i7u6y5","status":"active","url":"https://example.com/hooks","event_types":["approval.*","run.finished"],"description":"ops channel","disabled_reason":null,"consecutive_failures":0,"created_at":"2026-12-01T10:00:00.000Z"}],"next_cursor":null}

@@ -1,11 +1,11 @@
-// Package catalog implements zuano's Phase-2 "GatewaySource" — the
+// Package catalog implements zuano's "GatewaySource" — the
 // gateway-backed counterpart to agentport.LoadGenericSkill's local-path
 // source. It downloads a governed skill bundle from the gateway catalog's
 // download endpoint, verifies it end to end (content hash + scan verdict),
 // path-safe extracts it, and loads it through the SAME
 // agentport.LoadGenericSkill code path a local `zuano skill install <path>`
-// uses — so everything downstream (Migrate/Write/manifest) is unmodified,
-// shipped Phase-1 code.
+// uses — so everything downstream (Migrate/Write/manifest) is the same
+// code a local install runs.
 //
 // Deliberately NOT part of internal/agentport: that package is intentionally
 // gateway-agnostic (stdlib + gopkg.in/yaml.v3 only, see its package doc) so
@@ -20,6 +20,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/patrikmichi/zuano-cli/internal/signing"
 	"io"
 	"net/http"
 	"net/url"
@@ -32,7 +33,7 @@ import (
 
 // Doer is the minimal HTTP interface FetchSkill needs to reach the gateway's
 // governed download endpoint. *client.Client (zuano's auto-refreshing
-// OAuth/keychain-backed gateway client, or a GATEWAY_API_KEY bearer client)
+// OAuth/keychain-backed gateway client, or a ZUANO_API_KEY bearer client)
 // satisfies this directly — this package never imports internal/client, to
 // keep the dependency direction one-way (cli -> catalog -> agentport;
 // catalog -> client only via this narrow interface at the call site, not a
@@ -44,7 +45,7 @@ type Doer interface {
 	// a context.WithTimeout(downloadTimeout) — a hanging gateway aborts the
 	// request instead of blocking forever, without imposing a client-wide
 	// timeout that would also affect unrelated, legitimately long-running
-	// gateway calls (m3 in the Go review).
+	// gateway calls.
 	GetContext(ctx context.Context, path string) (*http.Response, error)
 }
 
@@ -60,6 +61,7 @@ const (
 	headerVersion       = "X-Skill-Version"
 	headerCatalogID     = "X-Skill-Catalog-Id"
 	headerScanVerdict   = "X-Skill-Scan-Verdict"
+	headerFilesSha256   = "X-Skill-Files-Sha256"
 )
 
 // downloadPathPrefix / downloadPathSuffix build the download endpoint path:
@@ -115,7 +117,7 @@ var (
 //
 // The returned Skill's Provenance is
 // {SourceProvider: "gateway", CatalogID: id, Version: <resolved version>}.
-func FetchSkill(doer Doer, id, version, channel string) (*agentport.Skill, error) {
+func FetchSkill(doer Doer, id, version, channel string, opts ...Option) (*agentport.Skill, error) {
 	if doer == nil {
 		return nil, fmt.Errorf("catalog: no gateway client configured")
 	}
@@ -148,6 +150,9 @@ func FetchSkill(doer Doer, id, version, channel string) (*agentport.Skill, error
 	if err := verifyScanVerdict(resp.Header.Get(headerScanVerdict)); err != nil {
 		return nil, fmt.Errorf("catalog: %s: %w", id, err)
 	}
+	if err := newFetchOptions(opts).verify(resp.Header, body, id, version); err != nil {
+		return nil, fmt.Errorf("catalog: %s: %w", id, err)
+	}
 
 	tmpDir, err := os.MkdirTemp("", "zuano-catalog-skill-*")
 	if err != nil {
@@ -172,6 +177,22 @@ func FetchSkill(doer Doer, id, version, channel string) (*agentport.Skill, error
 	if catalogID == "" {
 		catalogID = id
 	}
+	if filesHash := strings.TrimSpace(resp.Header.Get(headerFilesSha256)); filesHash != "" {
+		if resolvedVersion == "" {
+			return nil, fmt.Errorf("catalog: %s: the download lists supporting files but names no version", id)
+		}
+		// The list is signed whenever the download is, and must then verify;
+		// under --allow-unsigned an unsigned download has an unsigned list.
+		policy := newFetchOptions(opts).policy
+		mustVerify := policy.Require || strings.TrimSpace(resp.Header.Get(signing.HeaderSignature)) != ""
+		files, err := fetchSupportFiles(ctx, doer, id, resolvedVersion, channel, filesHash, policy.Keys, mustVerify, resp.Header.Get(headerContentSha256))
+		if err != nil {
+			return nil, fmt.Errorf("catalog: %s: %w", id, err)
+		}
+		if err := addSupportFiles(skill, files); err != nil {
+			return nil, fmt.Errorf("catalog: %s: %w", id, err)
+		}
+	}
 	skill.Provenance = agentport.Provenance{
 		SourceProvider: agentport.ProviderID("gateway"),
 		CatalogID:      catalogID,
@@ -189,11 +210,9 @@ func downloadPath(id, version, channel string) string {
 // buildDownloadPath is the prefix-parameterized path builder shared by
 // downloadPath (this file, the legacy skill-only endpoint) and
 // resourceDownloadPath (agent_source.go, the generalized skill+agent
-// endpoint added by gateway D2) — lifted out so both FetchSkill and
-// FetchAgent build query strings identically without duplicating the
-// escaping/query-encoding logic. Behavior-identical to the pre-D4 inline
-// downloadPath body; FetchSkill's own tests (gateway_source_test.go) pass
-// unchanged after this refactor.
+// endpoint) — shared so both FetchSkill and FetchAgent build query
+// strings identically without duplicating the escaping/query-encoding
+// logic.
 func buildDownloadPath(prefix, id, version, channel string) string {
 	p := prefix + url.PathEscape(id) + downloadPathSuffix
 	q := url.Values{}
@@ -266,4 +285,26 @@ func verifyChecksum(body []byte, want string) error {
 func sha256Hex(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
+}
+
+// addSupportFiles puts the verified supporting files among the skill's
+// resources as plain, non-executable files. A path that the bundle already
+// has, in any letter case, stops the install.
+func addSupportFiles(skill *agentport.Skill, files []SupportFile) error {
+	have := map[string]string{}
+	for p := range skill.Resources {
+		have[strings.ToLower(p)] = p
+	}
+	for _, f := range files {
+		if other, dup := have[strings.ToLower(f.Path)]; dup {
+			return fmt.Errorf("supporting file %s collides with %s in the bundle", f.Path, other)
+		}
+	}
+	if skill.Resources == nil {
+		skill.Resources = map[string]agentport.ResourceFile{}
+	}
+	for _, f := range files {
+		skill.Resources[f.Path] = agentport.ResourceFile{Data: f.Data, Mode: 0o644}
+	}
+	return nil
 }

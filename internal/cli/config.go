@@ -22,6 +22,7 @@ func ConfigCmd() *cobra.Command {
 		configSetGatewayCmd(),
 		configGetGatewayCmd(),
 		configShowCmd(),
+		configTrustKeyCmd(),
 	)
 	return cmd
 }
@@ -37,16 +38,14 @@ Example:
   zuano config set-gateway https://gateway.example.com`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			url := args[0]
-			cfg, err := config.Load()
+			url, err := config.NormalizeGatewayURL(args[0])
 			if err != nil {
-				return fmt.Errorf("load config: %w", err)
+				return err
 			}
-			cfg.GatewayURL = url
-			if err := config.Save(cfg); err != nil {
+			if err := config.SetGatewayURL(url); err != nil {
 				return fmt.Errorf("save config: %w", err)
 			}
-			fmt.Printf("Gateway URL set to: %s\n", url)
+			fmt.Fprintf(cmd.OutOrStdout(), "Gateway URL set to: %s\n", url)
 			return nil
 		},
 	}
@@ -62,7 +61,7 @@ func configGetGatewayCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("resolve gateway URL: %w", err)
 			}
-			fmt.Println(url)
+			fmt.Fprintln(cmd.OutOrStdout(), url)
 			return nil
 		},
 	}
@@ -106,7 +105,7 @@ func configShowCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("marshal output: %w", err)
 			}
-			fmt.Println(string(raw))
+			fmt.Fprintln(cmd.OutOrStdout(), string(raw))
 			return nil
 		},
 	}

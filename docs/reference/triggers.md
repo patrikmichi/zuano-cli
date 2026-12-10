@@ -10,7 +10,7 @@ it cannot, it gives the steps to do by hand.
 | `zuano triggers types [--service S] [--kind webhook\|poll] [--search Q]` | the catalog, with whether delivery is realtime or polling (and how often) |
 | `zuano triggers info <type>` | description, role needed, config fields, event data fields and a sample |
 | `zuano triggers create <type> [--config k=v] [--config-file F] [--account ca_...] [--user ID] (--signal-workflow WORKFLOW --signal NAME --correlate TEMPLATE \| --webhook URL \| --agent-prompt TEXT [--agent res_...] \| --deliver) [--description T]` | create a trigger |
-| `zuano triggers list [--user IDS] [--account IDS] [--type TYPES] [--auth-config IDS] [--trigger-id IDS] [--show-disabled] [--cursor C]` | list triggers; ids are comma-separated |
+| `zuano triggers list [--user IDS] [--account IDS] [--type TYPES] [--auth-config IDS] [--trigger-id IDS] [--show-disabled] [--cursor C \| --all]` | list triggers; ids are comma-separated; `--all` follows every page |
 | `zuano triggers retry <wtr_id>` | register the hook at the provider again after a failure |
 | `zuano triggers delete <wtr_id> [--yes]` | delete a trigger and remove its hook |
 | `zuano triggers stream [--trigger ID] [--type T] [--service S] [--account ID] [--user ID] [--out F]` | print events as JSON lines |

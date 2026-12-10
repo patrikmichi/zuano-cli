@@ -266,12 +266,12 @@ of FILE are this client's decisions, following the table columns.
 All under `/api/v1/webhooks/` (triggers, webhooks and event streams, including `GET /api/v1/triggers/stream`, live under `/api/v1`), bearer auth, organisation from the credential. A
 write by an agent session may answer `202` with the held-call document (exit
 12). Fixtures: `webhooks-endpoints.json`, `webhooks-endpoint-create.json`,
-`webhooks-triggers.json`, `webhooks-subscriptions.json`,
+`webhooks-triggers.json`, `webhooks-subscriptions.json`, `webhooks-subscriptions-project.json`,
 `webhooks-deliveries.json`, `webhooks-events.json`.
 
 | Route | Request and response |
 |---|---|
-| `GET endpoints`, `GET triggers`, `GET subscriptions` | `{"endpoints": [ROW]}`, `{"triggers": [ROW]}`, `{"subscriptions": [ROW]}` |
+| `GET endpoints`, `GET triggers`, `GET subscriptions` | `{"items": [ROW], "next_cursor": null}`, `{"triggers": [ROW]}`, `{"items": [ROW], "next_cursor": null}`; an endpoint's `event_types` are `{"type", "description"}`, a subscription's names (`eventTypes` or `event_types`) |
 | `POST endpoints` | `{"source_kind": "connector", "service", "description"}` or `{"source_kind": "generic", "signature": {"scheme": "hmac", "algorithm", "header", "encoding", "timestampHeader"?, "timestampFormat"?}, "description"}` answers `{"endpoint": ROW with "url", "secret": "<signing secret>"}` |
 | `POST subscriptions` | `{"url", "event_types": [text], "description"}` answers `{"subscription": ROW, "secret"}` |
 | `POST triggers` | the definition file as given (source, filter, action, run-as) answers `{"trigger": ROW}` |
@@ -1265,7 +1265,7 @@ trigger that sends data out) answers `202` with the held-call document (exit 12)
 | `GET /api/v1/trigger-types?service=&kind=&q=` | `{"types": [TYPE], "catalogVersion"}` |
 | `GET /api/v1/trigger-types/{slug}` | `{"type": TYPE}` |
 | `POST /api/v1/triggers` | `{"type", "config", "connectedAccountId"?, "userId"?, "binding": {"kind": "automation", "automationId"} \| {"kind": "subscription", "url", "description"?} \| {"kind": "agent_run", "prompt", "agentResourceId"?} \| {"kind": "deliver"}}`; `201` `{"triggerId", "registration": {"status": "active\|failed\|manual\|expired", "method", "manualSteps"?: [text]}}`; `409` `scope_missing` before anything is created |
-| `GET /api/v1/triggers?userIds=&connectedAccountIds=&types=&authConfigIds=&triggerIds=&showDisabled=&cursor=` | `{"triggers": [{"id", "type", "enabled", "connectedAccountId", "binding": {"kind"}, "registration": {"status"}}], "nextCursor"?}` |
+| `GET /api/v1/triggers?userIds=&connectedAccountIds=&types=&authConfigIds=&triggerIds=&showDisabled=&cursor=` | `{"items": [{"id", "type", "enabled", "connectedAccountId", "binding": {"kind"}, "registration": {"status"}}], "next_cursor"}`; `next_cursor` is null on the last page |
 | `DELETE /api/v1/triggers/{id}`, `POST /api/v1/triggers/{id}/retry-registration` | `200`; retry answers `{"registration": {"status", "manualSteps"?}}` |
 | `GET /api/v1/triggers/stream?trigger_id=&type=&connected_account_id=&service=&user_id=` | `text/event-stream`; each message has `id: <event id>`, `event: <type>` and `data:` an envelope; `:` lines are heartbeats; `Last-Event-ID` resumes from the last 24 hours; `401` for a session without an API key, `429` `rate_limited` with `Retry-After` over 3 streams per key |
 
@@ -1720,7 +1720,7 @@ trigger that sends data out) answers `202` with the held-call document (exit 12)
 | `GET /api/v1/trigger-types?service=&kind=&q=` | `{"types": [TYPE], "catalogVersion"}` |
 | `GET /api/v1/trigger-types/{slug}` | `{"type": TYPE}` |
 | `POST /api/v1/triggers` | `{"type", "config", "connectedAccountId"?, "userId"?, "binding": {"kind": "automation", "automationId"} \| {"kind": "subscription", "url", "description"?} \| {"kind": "agent_run", "prompt", "agentResourceId"?} \| {"kind": "deliver"}}`; `201` `{"triggerId", "registration": {"status": "active\|failed\|manual\|expired", "method", "manualSteps"?: [text]}}`; `409` `scope_missing` before anything is created |
-| `GET /api/v1/triggers?userIds=&connectedAccountIds=&types=&authConfigIds=&triggerIds=&showDisabled=&cursor=` | `{"triggers": [{"id", "type", "enabled", "connectedAccountId", "binding": {"kind"}, "registration": {"status"}}], "nextCursor"?}` |
+| `GET /api/v1/triggers?userIds=&connectedAccountIds=&types=&authConfigIds=&triggerIds=&showDisabled=&cursor=` | `{"items": [{"id", "type", "enabled", "connectedAccountId", "binding": {"kind"}, "registration": {"status"}}], "next_cursor"}`; `next_cursor` is null on the last page |
 | `DELETE /api/v1/triggers/{id}`, `POST /api/v1/triggers/{id}/retry-registration` | `200`; retry answers `{"registration": {"status", "manualSteps"?}}` |
 | `GET /api/v1/triggers/stream?trigger_id=&type=&connected_account_id=&service=&user_id=` | `text/event-stream`; each message has `id: <event id>`, `event: <type>` and `data:` an envelope; `:` lines are heartbeats; `Last-Event-ID` resumes from the last 24 hours; `401` for a session without an API key, `429` `rate_limited` with `Retry-After` over 3 streams per key |
 

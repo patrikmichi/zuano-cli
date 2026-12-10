@@ -86,14 +86,14 @@ func webhooksListCmd() *cobra.Command {
 				Subscriptions []webhookRow `json:"subscriptions"`
 			}
 			for _, part := range []struct {
-				name string
-				dst  *[]webhookRow
-			}{{"endpoints", &doc.Endpoints}, {"triggers", &doc.Triggers}, {"subscriptions", &doc.Subscriptions}} {
+				name, key string
+				dst       *[]webhookRow
+			}{{"endpoints", "items", &doc.Endpoints}, {"triggers", "triggers", &doc.Triggers}, {"subscriptions", "items", &doc.Subscriptions}} {
 				var page map[string][]webhookRow
 				if _, err := gatewayJSON(cmd.Context(), c, http.MethodGet, webhooksAPI+"/"+part.name, nil, &page); err != nil {
 					return err
 				}
-				*part.dst = page[part.name]
+				*part.dst = page[part.key]
 			}
 			out := cmd.OutOrStdout()
 			if f.jsonOut {
@@ -118,17 +118,46 @@ type webhookRow struct {
 	URL         string          `json:"url"`
 	Status      string          `json:"status"`
 	Enabled     *bool           `json:"enabled"`
-	EventTypes  []string        `json:"event_types"`
+	EventTypes  eventTypeList   `json:"event_types"`
+	EventTypesC eventTypeList   `json:"eventTypes"`
 	Description string          `json:"description"`
 	Action      json.RawMessage `json:"action"`
 }
 
+// eventTypeList reads event types given as names (a subscription's) or as
+// {type, description} objects (an endpoint's).
+type eventTypeList []string
+
+func (l *eventTypeList) UnmarshalJSON(b []byte) error {
+	var items []json.RawMessage
+	if err := json.Unmarshal(b, &items); err != nil {
+		return nil
+	}
+	for _, it := range items {
+		var name string
+		var obj struct {
+			Type string `json:"type"`
+		}
+		switch {
+		case json.Unmarshal(it, &name) == nil:
+		case json.Unmarshal(it, &obj) == nil:
+			name = obj.Type
+		}
+		if name != "" {
+			*l = append(*l, name)
+		}
+	}
+	return nil
+}
+
 func (r webhookRow) summary() string {
 	switch {
-	case len(r.EventTypes) > 0:
-		return strings.Join(r.EventTypes, ",")
 	case r.Service != "":
 		return r.Service
+	case len(r.EventTypes) > 0:
+		return strings.Join(r.EventTypes, ",")
+	case len(r.EventTypesC) > 0:
+		return strings.Join(r.EventTypesC, ",")
 	case r.SourceKind != "":
 		return r.SourceKind
 	}

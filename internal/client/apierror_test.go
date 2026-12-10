@@ -197,6 +197,7 @@ func TestOtherResponsesPassThroughWithTheirBodies(t *testing.T) {
 
 const stepUpRefusal = `{"error":"step_up_required","message":"Confirm this change with your passkey.","step_up":{"action":"policy_change","digest":"d1"},"issues":[{"pointer":"/step_up/action","message":"policy_change"}]}`
 
+// The gateway answers 401; a 403 from an older one is still read as a step-up.
 func TestStepUpRequiredWithoutAHandlerIsExit14(t *testing.T) {
 	for _, status := range []int{401, 403} {
 		c := refusalServer(t, status, nil, stepUpRefusal)
@@ -217,7 +218,7 @@ func TestStepUpHandlerConfirmsAndTheSameRequestIsRetriedOnce(t *testing.T) {
 	var retryHeaders http.Header
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if calls.Add(1) == 1 {
-			w.WriteHeader(http.StatusForbidden)
+			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = io.WriteString(w, stepUpRefusal)
 			return
 		}

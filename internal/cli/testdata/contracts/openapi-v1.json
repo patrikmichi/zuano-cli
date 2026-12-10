@@ -3,7 +3,7 @@
   "info": {
     "title": "Zuano API",
     "version": "1.0.0",
-    "description": "The Zuano public API. A change that needs a passkey confirmation is refused with the code `step_up_required` and the action and digest to confirm. The status is 401 on most routes and 403 on a few that predate the rule (agency consent and links, privacy erasure, policy releases, the risk policy); key on the code, not the status."
+    "description": "The Zuano public API. A change that needs a passkey confirmation is refused with the code `step_up_required` and the action and digest to confirm.  The status is always 401."
   },
   "servers": [
     {
@@ -101742,7 +101742,7 @@
     "/triggers": {
       "get": {
         "operationId": "triggers.list",
-        "summary": "project server key: List the project’s trigger instances. Each filter takes a comma-separated list; disabled instances are left out unless asked for. organization member or API key: List the triggers of the organization that the caller may see. The same filters as a project's list, answered as `triggers` and a `nextCursor` that is null on the last page.",
+        "summary": "project server key: List the project’s trigger instances. Each filter takes a comma-separated list; disabled instances are left out unless asked for. organization member or API key: List the triggers of the organization that the caller may see. The same filters and the same answer as a project's list: `items` and the `next_cursor` of the next page, null on the last.",
         "security": [
           {
             "serverKey": [
@@ -101837,324 +101837,164 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "oneOf": [
-                    {
-                      "type": "object",
-                      "properties": {
-                        "items": {
-                          "type": "array",
-                          "items": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "disabledReason": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "connectedAccountId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "userId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "projectId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "config": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "additionalProperties": {}
+                          },
+                          "binding": {
                             "type": "object",
                             "properties": {
-                              "id": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "subscription",
+                                  "agent_run",
+                                  "deliver",
+                                  "workflow_signal"
+                                ]
+                              },
+                              "subscriptionId": {
                                 "type": "string"
                               },
-                              "type": {
-                                "type": "string"
-                              },
-                              "name": {
-                                "type": "string"
-                              },
-                              "enabled": {
-                                "type": "boolean"
-                              },
-                              "disabledReason": {
-                                "type": [
-                                  "string",
-                                  "null"
-                                ]
-                              },
-                              "connectedAccountId": {
-                                "type": [
-                                  "string",
-                                  "null"
-                                ]
-                              },
-                              "userId": {
-                                "type": [
-                                  "string",
-                                  "null"
-                                ]
-                              },
-                              "projectId": {
-                                "type": [
-                                  "string",
-                                  "null"
-                                ]
-                              },
-                              "config": {
-                                "type": "object",
-                                "propertyNames": {
-                                  "type": "string"
-                                },
-                                "additionalProperties": {}
-                              },
-                              "binding": {
-                                "type": "object",
-                                "properties": {
-                                  "kind": {
-                                    "type": "string",
-                                    "enum": [
-                                      "subscription",
-                                      "agent_run",
-                                      "deliver",
-                                      "workflow_signal"
-                                    ]
-                                  },
-                                  "subscriptionId": {
-                                    "type": "string"
-                                  },
-                                  "url": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "kind"
-                                ],
-                                "additionalProperties": false
-                              },
-                              "registration": {
-                                "type": "object",
-                                "properties": {
-                                  "status": {
-                                    "type": "string",
-                                    "enum": [
-                                      "pending",
-                                      "active",
-                                      "failed",
-                                      "manual",
-                                      "expired"
-                                    ]
-                                  },
-                                  "method": {
-                                    "type": "string"
-                                  },
-                                  "manualSteps": {
-                                    "type": "array",
-                                    "items": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "lastError": {
-                                    "type": [
-                                      "string",
-                                      "null"
-                                    ]
-                                  },
-                                  "expiresAt": {
-                                    "type": [
-                                      "string",
-                                      "null"
-                                    ]
-                                  }
-                                },
-                                "required": [
-                                  "status",
-                                  "method",
-                                  "manualSteps",
-                                  "lastError",
-                                  "expiresAt"
-                                ],
-                                "additionalProperties": false
-                              },
-                              "endpointUrl": {
-                                "type": [
-                                  "string",
-                                  "null"
-                                ]
-                              },
-                              "createdAt": {
+                              "url": {
                                 "type": "string"
                               }
                             },
                             "required": [
-                              "id",
-                              "type",
-                              "name",
-                              "enabled",
-                              "disabledReason",
-                              "connectedAccountId",
-                              "userId",
-                              "projectId",
-                              "config",
-                              "binding",
-                              "registration",
-                              "endpointUrl",
-                              "createdAt"
+                              "kind"
                             ],
                             "additionalProperties": false
+                          },
+                          "registration": {
+                            "type": "object",
+                            "properties": {
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "pending",
+                                  "active",
+                                  "failed",
+                                  "manual",
+                                  "expired"
+                                ]
+                              },
+                              "method": {
+                                "type": "string"
+                              },
+                              "manualSteps": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "lastError": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "expiresAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "status",
+                              "method",
+                              "manualSteps",
+                              "lastError",
+                              "expiresAt"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "endpointUrl": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "createdAt": {
+                            "type": "string"
                           }
                         },
-                        "nextCursor": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "items"
-                      ],
-                      "additionalProperties": false
+                        "required": [
+                          "id",
+                          "type",
+                          "name",
+                          "enabled",
+                          "disabledReason",
+                          "connectedAccountId",
+                          "userId",
+                          "projectId",
+                          "config",
+                          "binding",
+                          "registration",
+                          "endpointUrl",
+                          "createdAt"
+                        ],
+                        "additionalProperties": false
+                      }
                     },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "triggers": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "id": {
-                                "type": "string"
-                              },
-                              "type": {
-                                "type": "string"
-                              },
-                              "name": {
-                                "type": "string"
-                              },
-                              "enabled": {
-                                "type": "boolean"
-                              },
-                              "disabledReason": {
-                                "type": [
-                                  "string",
-                                  "null"
-                                ]
-                              },
-                              "connectedAccountId": {
-                                "type": [
-                                  "string",
-                                  "null"
-                                ]
-                              },
-                              "userId": {
-                                "type": [
-                                  "string",
-                                  "null"
-                                ]
-                              },
-                              "projectId": {
-                                "type": [
-                                  "string",
-                                  "null"
-                                ]
-                              },
-                              "config": {
-                                "type": "object",
-                                "propertyNames": {
-                                  "type": "string"
-                                },
-                                "additionalProperties": {}
-                              },
-                              "binding": {
-                                "type": "object",
-                                "properties": {
-                                  "kind": {
-                                    "type": "string",
-                                    "enum": [
-                                      "subscription",
-                                      "agent_run",
-                                      "deliver",
-                                      "workflow_signal"
-                                    ]
-                                  },
-                                  "subscriptionId": {
-                                    "type": "string"
-                                  },
-                                  "url": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "kind"
-                                ],
-                                "additionalProperties": false
-                              },
-                              "registration": {
-                                "type": "object",
-                                "properties": {
-                                  "status": {
-                                    "type": "string",
-                                    "enum": [
-                                      "pending",
-                                      "active",
-                                      "failed",
-                                      "manual",
-                                      "expired"
-                                    ]
-                                  },
-                                  "method": {
-                                    "type": "string"
-                                  },
-                                  "manualSteps": {
-                                    "type": "array",
-                                    "items": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "lastError": {
-                                    "type": [
-                                      "string",
-                                      "null"
-                                    ]
-                                  },
-                                  "expiresAt": {
-                                    "type": [
-                                      "string",
-                                      "null"
-                                    ]
-                                  }
-                                },
-                                "required": [
-                                  "status",
-                                  "method",
-                                  "manualSteps",
-                                  "lastError",
-                                  "expiresAt"
-                                ],
-                                "additionalProperties": false
-                              },
-                              "endpointUrl": {
-                                "type": [
-                                  "string",
-                                  "null"
-                                ]
-                              },
-                              "createdAt": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "id",
-                              "type",
-                              "name",
-                              "enabled",
-                              "disabledReason",
-                              "connectedAccountId",
-                              "userId",
-                              "projectId",
-                              "config",
-                              "binding",
-                              "registration",
-                              "endpointUrl",
-                              "createdAt"
-                            ],
-                            "additionalProperties": false
-                          }
-                        },
-                        "nextCursor": {
-                          "type": [
-                            "string",
-                            "null"
-                          ]
-                        }
-                      },
-                      "required": [
-                        "triggers",
-                        "nextCursor"
-                      ],
-                      "additionalProperties": false
+                    "next_cursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
-                  ]
+                  },
+                  "required": [
+                    "items",
+                    "next_cursor"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -104808,7 +104648,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "endpoints": {
+                    "items": {
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -104895,10 +104735,14 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "next_cursor": {
+                      "type": "null"
                     }
                   },
                   "required": [
-                    "endpoints"
+                    "items",
+                    "next_cursor"
                   ],
                   "additionalProperties": false
                 }
@@ -106334,7 +106178,7 @@
     "/webhooks/subscriptions": {
       "get": {
         "operationId": "webhooks.subscriptions.list",
-        "summary": "project server key: List the project’s subscriptions. organization administrator or API key: List the organization's subscriptions, as `subscriptions` with snake_case fields. Administrators only.",
+        "summary": "project server key: List the project’s subscriptions. organization administrator or API key: List the organization's subscriptions, as `items` with snake_case fields (a project's list answers the same envelope with camelCase items) and a `next_cursor` that is always null. Administrators only.",
         "security": [
           {
             "serverKey": [
@@ -106407,17 +106251,21 @@
                             ],
                             "additionalProperties": false
                           }
+                        },
+                        "next_cursor": {
+                          "type": "null"
                         }
                       },
                       "required": [
-                        "items"
+                        "items",
+                        "next_cursor"
                       ],
                       "additionalProperties": false
                     },
                     {
                       "type": "object",
                       "properties": {
-                        "subscriptions": {
+                        "items": {
                           "type": "array",
                           "items": {
                             "type": "object",
@@ -106468,10 +106316,14 @@
                             ],
                             "additionalProperties": false
                           }
+                        },
+                        "next_cursor": {
+                          "type": "null"
                         }
                       },
                       "required": [
-                        "subscriptions"
+                        "items",
+                        "next_cursor"
                       ],
                       "additionalProperties": false
                     }

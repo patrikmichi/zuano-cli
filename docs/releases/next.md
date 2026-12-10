@@ -81,3 +81,8 @@ changed their flags or their output.
   service: `connectors` lists services without tools and finds a service by a
   tool's name through the gateway's tool search, `generate` asks for each named
   service only, and the status probe fetches the one service it probes.
+- `zuano triggers list` reads the gateway's `{items, next_cursor}` answer and
+  takes `--all` to follow every page; `zuano webhooks list` reads `items` for
+  endpoints and subscriptions, with a subscription's fields in either spelling
+  and an endpoint's event types given as `{type, description}`. A refusal's
+  `message` is shown in preference to its `error` code.

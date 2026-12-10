@@ -107,7 +107,7 @@ func TestTriggersCreateRegistrationOutcomes(t *testing.T) {
 		"POST /api/v1/triggers":                          func(_ *packServer, w http.ResponseWriter, r *http.Request) { jsonReply(201, reply)(nil, w, r) },
 		"POST /api/v1/triggers/wtr_2/retry-registration": jsonReply(200, `{"registration":{"status":"active"}}`),
 		"DELETE /api/v1/triggers/wtr_2":                  jsonReply(200, `{}`),
-		"GET /api/v1/triggers":                           jsonReply(200, `{"triggers":[{"id":"wtr_2","type":"github.push","enabled":true,"connectedAccountId":"ca_1","binding":{"kind":"deliver"},"registration":{"status":"active"}},{"id":"wtr_3","type":"stripe.invoice_paid","enabled":false,"binding":{"kind":"subscription"},"registration":{"status":"failed"}}],"nextCursor":"c2"}`),
+		"GET /api/v1/triggers":                           jsonReply(200, `{"items":[{"id":"wtr_2","type":"github.push","enabled":true,"connectedAccountId":"ca_1","binding":{"kind":"deliver"},"registration":{"status":"active"}},{"id":"wtr_3","type":"stripe.invoice_paid","enabled":false,"binding":{"kind":"subscription"},"registration":{"status":"failed"}}],"next_cursor":"c2"}`),
 	})
 	out, err := runCommand(t, TriggersCmd(), "create", "github.push", "--deliver")
 	if err != nil || !strings.Contains(out, "1. Open the repository settings") || !strings.Contains(out, "2. Add the URL as a webhook") {

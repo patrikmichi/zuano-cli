@@ -406,10 +406,24 @@ type triggerDoc struct {
 	} `json:"registration"`
 }
 
+// triggerPage is the gateway's list answer: the page's items and the cursor of
+// the next page, null on the last.
+type triggerPage struct {
+	Items      []triggerDoc `json:"items"`
+	NextCursor *string      `json:"next_cursor"`
+}
+
+func (p triggerPage) next() string {
+	if p.NextCursor == nil {
+		return ""
+	}
+	return *p.NextCursor
+}
+
 func triggersListCmd() *cobra.Command {
 	var f approvalFlags
 	var users, accounts, typesF, authConfigs, ids, cursor string
-	var showDisabled bool
+	var showDisabled, all bool
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List your triggers",
@@ -428,30 +442,48 @@ func triggersListCmd() *cobra.Command {
 			if showDisabled {
 				q.Set("showDisabled", "true")
 			}
-			path := triggersAPI + "/triggers"
-			if len(q) > 0 {
-				path += "?" + q.Encode()
+			var doc triggerPage
+			var raw []byte
+			var rawItems []json.RawMessage
+			for seen := map[string]bool{}; ; {
+				path := triggersAPI + "/triggers"
+				if len(q) > 0 {
+					path += "?" + q.Encode()
+				}
+				var page triggerPage
+				raw, err = gatewayJSON(cmd.Context(), c, http.MethodGet, path, nil, &page)
+				if err != nil {
+					return err
+				}
+				doc.Items = append(doc.Items, page.Items...)
+				var kept struct {
+					Items []json.RawMessage `json:"items"`
+				}
+				_ = json.Unmarshal(raw, &kept)
+				rawItems = append(rawItems, kept.Items...)
+				doc.NextCursor = page.NextCursor
+				next := page.next()
+				if !all || next == "" || seen[next] {
+					break
+				}
+				seen[next] = true
+				q.Set("cursor", next)
 			}
-			var doc struct {
-				Triggers   []triggerDoc `json:"triggers"`
-				NextCursor string       `json:"nextCursor"`
-			}
-			raw, err := gatewayJSON(cmd.Context(), c, http.MethodGet, path, nil, &doc)
-			if err != nil {
-				return err
+			if all {
+				raw, _ = json.Marshal(map[string]any{"items": rawItems, "next_cursor": doc.NextCursor})
 			}
 			out := cmd.OutOrStdout()
 			if f.jsonOut {
 				printRaw(out, raw)
 				return nil
 			}
-			if len(doc.Triggers) == 0 {
+			if len(doc.Items) == 0 {
 				fmt.Fprintf(out, "No triggers. Create one with `%s`.\n", brand.Cmd("triggers create <type> ..."))
 				return nil
 			}
 			tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
 			fmt.Fprintln(tw, "ID\tTYPE\tSTATE\tDESTINATION\tREGISTRATION\tACCOUNT")
-			for _, t := range doc.Triggers {
+			for _, t := range doc.Items {
 				state := "on"
 				if !t.Enabled {
 					state = "off"
@@ -459,8 +491,8 @@ func triggersListCmd() *cobra.Command {
 				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", textsafe.Clean(t.ID), textsafe.Clean(t.Type), state, orDash(t.Binding.Kind), orDash(t.Registration.Status), orDash(t.ConnectedAccountID))
 			}
 			_ = tw.Flush()
-			if doc.NextCursor != "" {
-				fmt.Fprintf(out, "\nMore: --cursor %s\n", textsafe.Clean(doc.NextCursor))
+			if next := doc.next(); next != "" {
+				fmt.Fprintf(out, "\nMore: --cursor %s\n", textsafe.Clean(next))
 			}
 			return nil
 		},
@@ -473,6 +505,7 @@ func triggersListCmd() *cobra.Command {
 	cmd.Flags().StringVar(&ids, "trigger-id", "", "Comma-separated trigger ids")
 	cmd.Flags().BoolVar(&showDisabled, "show-disabled", false, "Include triggers that are off")
 	cmd.Flags().StringVar(&cursor, "cursor", "", "Continue from a previous page")
+	cmd.Flags().BoolVar(&all, "all", false, "Follow every page")
 	return cmd
 }
 

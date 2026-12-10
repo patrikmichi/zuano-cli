@@ -80,6 +80,7 @@ func resolveForStepUp(t *testing.T, srv *httptest.Server) *client.Client {
 	return c
 }
 
+// The gateway answers 401; a 403 from an older one is still read as a step-up.
 func TestStepUp_NamesTheActionPointsToTheConsoleAndRetriesTheSameRequestOnce(t *testing.T) {
 	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
 		g := &stepUpGateway{status: status}
@@ -164,7 +165,7 @@ func TestStepUp_NoAnswerEndsWithExit14(t *testing.T) {
 
 func TestStepUp_ZuanoCallExitsWith14WhenNobodyIsAtTheKeyboard(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusForbidden)
+		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = io.WriteString(w, stepUpBody)
 	}))
 	t.Cleanup(srv.Close)

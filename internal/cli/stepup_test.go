@@ -2,6 +2,10 @@ package cli
 
 import (
 	"bytes"
+	"errors"
+	"time"
+
+	"github.com/spf13/cobra"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -186,5 +190,103 @@ func TestStepUpPage_SendsSiteActionsToTheirDashboardPages(t *testing.T) {
 		if got := stepUpPage(action); got != want {
 			t.Errorf("stepUpPage(%q) = %q, want %q", action, got, want)
 		}
+	}
+}
+
+// Every change made through gatewayWrite meets a step-up the same way: the
+// person is sent to the console, and the same request goes out again, whatever
+// the method, with or without a body and with --json.
+func TestStepUp_GatewayWriteConfirmsAndRetriesEveryKindOfChange(t *testing.T) {
+	for _, tc := range []struct {
+		method, path string
+		body         any
+	}{
+		{http.MethodDelete, "/act", nil},
+		{http.MethodPut, "/act", map[string]any{"agents_may_export": true}},
+		{http.MethodPost, "/act", map[string]any{"kind": "endpoint"}},
+		{http.MethodPatch, "/act", map[string]any{"a": 1}},
+	} {
+		for _, jsonOut := range []bool{false, true} {
+			g := &stepUpGateway{status: http.StatusUnauthorized}
+			srv := newStepUpGateway(t, g)
+			var prompt *bytes.Buffer
+			prompt, _ = stepUpEnv(t, true, personConfirms(func() { g.confirmed.Store(true) }))
+			c := resolveForStepUp(t, srv)
+			var stdout bytes.Buffer
+			cmd := &cobra.Command{}
+			cmd.SetOut(&stdout)
+			cmd.SetContext(t.Context())
+			raw, err := gatewayWrite(cmd, c, jsonOut, tc.method, tc.path, tc.body, nil)
+			if err != nil || string(raw) != "acted" || g.actCalls.Load() != 2 {
+				t.Errorf("%s json=%v: %q %v after %d calls", tc.method, jsonOut, raw, err, g.actCalls.Load())
+			}
+			if !strings.Contains(prompt.String(), "passkey") || strings.Contains(stdout.String(), "passkey") {
+				t.Errorf("%s json=%v: the prompt belongs on standard error: prompt %q stdout %q", tc.method, jsonOut, prompt, &stdout)
+			}
+		}
+	}
+}
+
+// With nobody to ask there is no prompt and nothing waits: exit 14, and the
+// request is not repeated.
+func TestStepUp_GatewayWriteWithoutATerminalStopsWithExit14(t *testing.T) {
+	for _, method := range []string{http.MethodDelete, http.MethodPut, http.MethodPost} {
+		g := &stepUpGateway{status: http.StatusUnauthorized}
+		srv := newStepUpGateway(t, g)
+		stepUpEnv(t, false, readerFunc(func([]byte) (int, error) { select {} }))
+		done := make(chan error, 1)
+		go func() {
+			cmd := &cobra.Command{}
+			cmd.SetContext(t.Context())
+			_, err := gatewayWrite(cmd, resolveForStepUp(t, srv), true, method, "/act", map[string]any{"a": 1}, nil)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			var su *client.StepUpRequiredError
+			if ExitCode(err) != 14 || !errors.As(err, &su) || su.Action != "policy_change" {
+				t.Errorf("%s: exit %d, %v", method, ExitCode(err), err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: waited for a person who is not there", method)
+		}
+		if g.actCalls.Load() != 1 {
+			t.Errorf("%s: sent %d times", method, g.actCalls.Load())
+		}
+	}
+}
+
+func TestStepUp_ComplianceExportsDeleteIsConfirmedAndRetried(t *testing.T) {
+	var calls atomic.Int32
+	var confirmed atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Method != http.MethodDelete || r.URL.Path != "/api/compliance/exports/exp_1" {
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+		}
+		if !confirmed.Load() {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"error":"step_up_required","step_up":{"action":"compliance_export_delete","digest":"d"}}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"deleted":true}`)
+	}))
+	t.Cleanup(srv.Close)
+	withAPIKeyGateway(t, srv)
+	out, _ := stepUpEnv(t, true, personConfirms(func() { confirmed.Store(true) }))
+	got, err := runCommand(t, ComplianceCmd(), "exports", "delete", "exp_1", "--yes")
+	if err != nil || !strings.Contains(got, "Deleted exp_1") || calls.Load() != 2 {
+		t.Errorf("%v after %d calls:\n%s", err, calls.Load(), got)
+	}
+	if !strings.Contains(out.String(), "compliance_export_delete") {
+		t.Errorf("the prompt did not name the action: %q", out)
+	}
+	// Without a terminal: exit 14 and nothing deleted.
+	calls.Store(0)
+	confirmed.Store(false)
+	stepUpEnv(t, false, nil)
+	_, err = runCommand(t, ComplianceCmd(), "exports", "delete", "exp_1", "--yes", "--json")
+	if ExitCode(err) != 14 || calls.Load() != 1 {
+		t.Errorf("exit %d (%v) after %d calls", ExitCode(err), err, calls.Load())
 	}
 }

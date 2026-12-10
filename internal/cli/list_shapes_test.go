@@ -131,3 +131,16 @@ func TestWebhooksList_FollowsNextCursorAndReadsTriggersAsItems(t *testing.T) {
 		}
 	}
 }
+
+func TestWebhooksList_JSONWritesAnEmptyCollectionAsAnArray(t *testing.T) {
+	empty := reply(200, `{"items":[],"next_cursor":null}`)
+	approvalsGateway(t, handlers{
+		"GET /api/v1/webhooks/endpoints":     empty,
+		"GET /api/v1/webhooks/triggers":      empty,
+		"GET /api/v1/webhooks/subscriptions": empty,
+	})
+	out, err := runCommand(t, WebhooksCmd(), "list", "--json")
+	if want := `{"endpoints":[],"triggers":[],"subscriptions":[]}`; err != nil || strings.TrimSpace(out) != want {
+		t.Errorf("got %v\n%s\nwant %s", err, out, want)
+	}
+}

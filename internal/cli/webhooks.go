@@ -115,7 +115,7 @@ func webhooksListCmd() *cobra.Command {
 // {items, next_cursor}, with the cursor null on the last page. A page of
 // triggers under the older "triggers" key is read too.
 func listWebhookRows(ctx context.Context, c *client.Client, path string) ([]webhookRow, error) {
-	var rows []webhookRow
+	rows := []webhookRow{}
 	seen := map[string]bool{}
 	next := ""
 	for {

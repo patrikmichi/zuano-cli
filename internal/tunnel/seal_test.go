@@ -310,9 +310,10 @@ func TestGuard(t *testing.T) {
 		}
 	}
 	// A skewed clock is corrected by the server's offset.
-	g.SetOffset(-2 * time.Minute)
-	skewed := baseHeader(RequestHeader{Target: "erp", IssuedAtMs: now.Add(-2 * time.Minute).UnixMilli()})
-	if err := g.Check(skewed, now); err != nil {
+	skewedGuard := NewGuard("org_1", "net_1")
+	_ = skewedGuard.SetOffset(-20 * time.Second)
+	skewed := baseHeader(RequestHeader{Target: "erp", IssuedAtMs: now.Add(-20 * time.Second).UnixMilli()})
+	if err := skewedGuard.Check(skewed, now); err != nil {
 		t.Errorf("skew correction: %v", err)
 	}
 	// Old entries are forgotten after the memory window.

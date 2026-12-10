@@ -59,6 +59,16 @@ type helloAck struct {
 	AutoUpdate string `json:"auto_update"`
 }
 
+// acceptServerOffset is serverOffset for a broker that is not trusted: a clock
+// further from the agent's own than maxClockSkew is refused.
+func acceptServerOffset(raw json.RawMessage, now time.Time) (time.Duration, error) {
+	d := serverOffset(raw, now)
+	if d.Abs() > maxClockSkew {
+		return 0, &ClockSkewError{Offset: d}
+	}
+	return d, nil
+}
+
 // serverOffset reads the broker's clock, as milliseconds or an RFC 3339 time,
 // and returns how far it is ahead of ours.
 func serverOffset(raw json.RawMessage, now time.Time) time.Duration {
@@ -136,7 +146,12 @@ func (a *Agent) session(ctx context.Context) (stable bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	a.offset.Store(int64(serverOffset(ack.ServerTime, a.now())))
+	off, err := acceptServerOffset(ack.ServerTime, a.now())
+	if err != nil {
+		a.log.Event("error", "clock_refused", map[string]any{"error": err.Error()})
+		return false, err
+	}
+	a.offset.Store(int64(off))
 	a.netAutoUpdate.Store(ack.AutoUpdate)
 	a.draining.Store(false)
 	a.connected.Store(true)
@@ -335,7 +350,12 @@ func (s *session) readLoop() error {
 		case FrameHelloAck:
 			var ack helloAck
 			if json.Unmarshal(f.Payload, &ack) == nil {
-				s.a.offset.Store(int64(serverOffset(ack.ServerTime, s.a.now())))
+				off, err := acceptServerOffset(ack.ServerTime, s.a.now())
+				if err != nil {
+					s.a.log.Event("error", "clock_refused", map[string]any{"error": err.Error()})
+					return err
+				}
+				s.a.offset.Store(int64(off))
 			}
 		}
 	}

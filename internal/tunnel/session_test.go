@@ -192,15 +192,33 @@ func TestAgentFetchesLargeFilesItselfAndChecksTheDigest(t *testing.T) {
 func TestAgentCorrectsForClockSkewFromHelloAck(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "ok") }))
 	defer up.Close()
-	fb := time.Now().Add(10 * time.Minute) // the gateway's clock runs ten minutes ahead
+	fb := time.Now().Add(20 * time.Second) // the gateway's clock runs 20 seconds ahead, within what the agent takes
 	r := newRigWith(t, erpTarget(up.URL, ""), func(b *fakeBroker) { b.serverTime.Store(fb.UnixMilli()) })
 	r.waitFor("the offset", func() bool { return r.a.offset.Load() != 0 })
 	req := r.seal(RequestHeader{Target: "erp", Path: "/health", IssuedAtMs: fb.UnixMilli()})
 	r.open(req, r.conn.run(req, exchangeOpts{}))
-	// A request stamped with the agent's own, uncorrected, clock is now too old.
-	req = r.seal(RequestHeader{Target: "erp", Path: "/health", IssuedAtMs: time.Now().UnixMilli()})
-	if res := r.conn.run(req, exchangeOpts{}); res.Err == nil || res.Err.Code != "expired" {
-		t.Errorf("uncorrected clock: %+v", res.Err)
+}
+
+// A broker that reports a clock far from the agent's own is not believed: the
+// agent says why in its log, keeps no offset and never serves from that session.
+func TestAgentRefusesABrokerClockFarFromItsOwn(t *testing.T) {
+	var upstream atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { upstream.Add(1); _, _ = io.WriteString(w, "ok") }))
+	defer up.Close()
+	old := time.Now().Add(-time.Hour)
+	r := newRigWith(t, erpTarget(up.URL, ""), func(b *fakeBroker) { b.serverTime.Store(old.UnixMilli()) })
+	r.waitFor("the refusal in the log", func() bool { return strings.Contains(r.out.String(), "clock") })
+	if r.a.offset.Load() != 0 || r.a.ready.Load() {
+		t.Errorf("offset %d, ready %v", r.a.offset.Load(), r.a.ready.Load())
+	}
+	// The session is closed, so nothing the broker replays reaches the target.
+	select {
+	case <-r.conn.closed:
+	case <-time.After(5 * time.Second):
+		t.Error("the agent kept the session open")
+	}
+	if upstream.Load() != 0 {
+		t.Errorf("the upstream was called %d times", upstream.Load())
 	}
 }
 

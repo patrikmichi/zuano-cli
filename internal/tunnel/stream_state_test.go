@@ -128,12 +128,12 @@ func TestGuardRefusesWhatWasIssuedBeforeTheAgentStarted(t *testing.T) {
 	// The gateway's clock is read through the offset the broker reported.
 	g = NewGuard("org_1", "net_1")
 	g.SetStart(started)
-	g.SetOffset(10 * time.Minute)
-	gatewayNow := started.Add(time.Second).Add(10 * time.Minute)
+	_ = g.SetOffset(20 * time.Second)
+	gatewayNow := started.Add(time.Second).Add(20 * time.Second)
 	if err := g.Check(issuedAt(gatewayNow), started.Add(time.Second)); err != nil {
 		t.Errorf("a request issued after the start by a gateway whose clock is ahead: %v", err)
 	}
-	if err := g.Check(issuedAt(started.Add(10*time.Minute-30*time.Second)), started.Add(time.Second)); !errors.Is(err, ErrExpired) {
+	if err := g.Check(issuedAt(started.Add(20*time.Second-30*time.Second)), started.Add(time.Second)); !errors.Is(err, ErrExpired) {
 		t.Errorf("the same before-start request seen through the offset: %v", err)
 	}
 	// Without a start there is no floor, as in a guard built for a single check.

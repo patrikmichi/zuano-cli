@@ -14,6 +14,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 )
@@ -490,19 +493,56 @@ func (r *ResponseSealer) End(t ResponseTrailer) ([]byte, error) {
 // the clock the broker reported is only as exact as one round trip.
 const restartSkew = 5 * time.Second
 
+// maxClockSkew is the most the agent lets the broker move its clock. The broker
+// is not trusted, so a clock it reports beyond this is refused, and with the
+// agent's own clock as the reference an old request cannot be made to look new.
+const maxClockSkew = 30 * time.Second
+
+// ClockSkewError reports a broker clock too far from the agent's own.
+type ClockSkewError struct{ Offset time.Duration }
+
+func (e *ClockSkewError) Error() string {
+	dir := "ahead of"
+	if e.Offset < 0 {
+		dir = "behind"
+	}
+	return fmt.Sprintf("the broker's clock is %s %s this machine's, more than the %s the agent allows: set this machine's clock (NTP); the agent does not take the broker's word for the time", e.Offset.Abs().Round(time.Second), dir, maxClockSkew)
+}
+
+// maxMarkAhead bounds how far a stored mark may lie ahead of the clock.
+const maxMarkAhead = 366 * 24 * time.Hour
+
+// ceilingLead is how far past the newest accepted request the persisted mark is
+// written, so that a write is needed every few seconds and not for every
+// request, and what was accepted is still covered if the process dies between
+// writes.
+const ceilingLead = 3 * time.Second
+
 // Guard refuses requests that are stale, repeated or meant for someone else.
-// It remembers nonces and request ids for Memory, in this process only, so a
-// request seen before a restart is not remembered: SetStart closes that gap by
-// refusing what was issued before the process started. Safe for concurrent use.
+// It remembers nonces and request ids for Memory (never less than the freshness
+// window plus the largest clock skew), so a request seen in this process is not
+// run twice. A restart loses that memory; two things close the gap: SetStart
+// refuses what was issued before the process started, and LoadHighWater keeps,
+// in a file, a time at or beyond the newest request ever accepted, which the
+// next process refuses to go back past, whatever its clock says. Safe for
+// concurrent use.
 type Guard struct {
 	OrgID, NetworkID string
 	Window           time.Duration
 	Memory           time.Duration
 	mu               sync.Mutex
-	// offset is the gateway's clock minus the agent's, from HELLO_ACK.
+	// offset is the gateway's clock minus the agent's, from HELLO_ACK, at most maxClockSkew.
 	offset  time.Duration
 	started time.Time
 	seen    map[string]time.Time
+	// maxIssued is the newest issue time accepted by this process.
+	maxIssued time.Time
+	// floor is the persisted mark of earlier processes: nothing issued at or
+	// before it is accepted. ceiling is the mark in the file now.
+	floor, ceiling time.Time
+	statePath      string
+	// writeErr is set once a write failed, so the failure is reported once.
+	writeErr error
 }
 
 // NewGuard starts a guard for one identity.
@@ -510,11 +550,16 @@ func NewGuard(orgID, networkID string) *Guard {
 	return &Guard{OrgID: orgID, NetworkID: networkID, Window: 60 * time.Second, Memory: 5 * time.Minute, seen: map[string]time.Time{}}
 }
 
-// SetOffset sets the gateway's clock minus the agent's.
-func (g *Guard) SetOffset(d time.Duration) {
+// SetOffset sets the gateway's clock minus the agent's. An offset beyond
+// maxClockSkew is refused and the previous one kept.
+func (g *Guard) SetOffset(d time.Duration) error {
+	if d.Abs() > maxClockSkew {
+		return &ClockSkewError{Offset: d}
+	}
 	g.mu.Lock()
 	g.offset = d
 	g.mu.Unlock()
+	return nil
 }
 
 // SetStart records when this process started, on the agent's clock. A request
@@ -525,6 +570,87 @@ func (g *Guard) SetStart(t time.Time) {
 	g.mu.Lock()
 	g.started = t
 	g.mu.Unlock()
+}
+
+type highWaterFile struct {
+	V           int   `json:"v"`
+	HighWaterMs int64 `json:"high_water_ms"`
+}
+
+// LoadHighWater reads the mark an earlier process left in path and keeps
+// writing it there. A missing file is a first start. A file that cannot be read,
+// is not ours or holds a time beyond anything this machine could have seen is
+// reported and ignored: the guard then relies on SetStart alone, as with no
+// file, and writes a fresh one.
+func (g *Guard) LoadHighWater(path string, now time.Time) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.statePath = path
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("the replay state %s cannot be read: %w", path, err)
+	}
+	var f highWaterFile
+	if err := json.Unmarshal(raw, &f); err != nil || f.V != 1 || f.HighWaterMs <= 0 {
+		return fmt.Errorf("the replay state %s is not valid and is ignored", path)
+	}
+	mark := time.UnixMilli(f.HighWaterMs)
+	// A mark ahead of the clock is what a clock put back looks like, and
+	// refusing everything until the clock catches up is the point; only one
+	// beyond any clock setting someone would make is taken for damage.
+	if mark.After(now.Add(maxMarkAhead)) {
+		return fmt.Errorf("the replay state %s is more than a year ahead of this machine's clock and is ignored", path)
+	}
+	g.floor, g.ceiling = mark, mark
+	return nil
+}
+
+// persistLocked moves the file's mark ahead of issued when it is about to fall
+// behind it.
+func (g *Guard) persistLocked(issued time.Time) {
+	if g.statePath == "" || issued.Add(time.Second).Before(g.ceiling) {
+		return
+	}
+	mark := issued.Add(ceilingLead)
+	raw, _ := json.Marshal(highWaterFile{V: 1, HighWaterMs: mark.UnixMilli()})
+	if err := writeFileAtomic(g.statePath, raw); err != nil {
+		g.writeErr = err
+		return
+	}
+	g.ceiling = mark
+}
+
+// WriteError returns the first error from saving the mark, if any.
+func (g *Guard) WriteError() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.writeErr
+}
+
+func writeFileAtomic(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".replay-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(0o600); err != nil && runtime.GOOS != "windows" {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // Check validates freshness, identity and uniqueness of a request header.
@@ -544,11 +670,18 @@ func (g *Guard) Check(h RequestHeader, now time.Time) error {
 	if !g.started.IsZero() && issued.Before(g.started.Add(g.offset).Add(-restartSkew)) {
 		return fmt.Errorf("%w: issued before this agent started", ErrExpired)
 	}
+	if !g.floor.IsZero() && !issued.After(g.floor) {
+		return fmt.Errorf("%w: issued before this agent last stopped", ErrExpired)
+	}
+	if issued.Before(g.maxIssued.Add(-restartSkew)) {
+		return fmt.Errorf("%w: older than a request this agent already accepted", ErrExpired)
+	}
 	if len(h.Nonce) != 16 {
 		return fmt.Errorf("%w: nonce", ErrDecrypt)
 	}
+	memory := max(g.Memory, g.Window+maxClockSkew+restartSkew)
 	for k, t := range g.seen {
-		if now.Sub(t) > g.Memory {
+		if now.Sub(t) > memory {
 			delete(g.seen, k)
 		}
 	}
@@ -560,5 +693,9 @@ func (g *Guard) Check(h RequestHeader, now time.Time) error {
 		return ErrReplay
 	}
 	g.seen[nk], g.seen[rk] = now, now
+	if issued.After(g.maxIssued) {
+		g.maxIssued = issued
+	}
+	g.persistLocked(issued)
 	return nil
 }

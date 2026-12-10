@@ -3,8 +3,10 @@ package tunnel
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -159,6 +162,9 @@ func NewAgent(o AgentOptions) (*Agent, error) {
 	}
 	a.files = a.httpx.fileStoreClient(o.AllowLoopbackFileStore, o.HTTP.Timeout)
 	a.guard.SetStart(a.started)
+	if err := a.guard.LoadHighWater(replayStatePath(o.StateDir, id.AgentID), a.started); err != nil {
+		log.Event("warn", "replay_state_ignored", map[string]any{"error": err.Error()})
+	}
 	a.cfgPtr.Store(cfg)
 	a.noteConfigFile()
 	return a, nil
@@ -167,6 +173,13 @@ func NewAgent(o AgentOptions) (*Agent, error) {
 func defaultBackoff(attempt int) time.Duration {
 	ceil := min(time.Second<<min(attempt, 6), 60*time.Second)
 	return time.Duration(rand.Int64N(int64(ceil)) + 1)
+}
+
+// replayStatePath is the file one agent keeps its replay mark in; the agent id
+// is in the name so agents that share a state directory do not share a mark.
+func replayStatePath(stateDir, agentID string) string {
+	sum := sha256.Sum256([]byte(agentID))
+	return filepath.Join(stateDir, "replay-"+hex.EncodeToString(sum[:8])+".json")
 }
 
 func (a *Agent) config() *Config { return a.cfgPtr.Load() }
@@ -182,7 +195,7 @@ func (a *Agent) identity() *Identity {
 }
 
 func (a *Agent) checkGuard(h RequestHeader, now time.Time) error {
-	a.guard.SetOffset(time.Duration(a.offset.Load()))
+	_ = a.guard.SetOffset(time.Duration(a.offset.Load()))
 	return a.guard.Check(h, now)
 }
 

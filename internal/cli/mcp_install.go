@@ -282,7 +282,7 @@ func requireCatalogService(cmd *cobra.Command, name, gatewayURL string) error {
 	if err != nil {
 		return err
 	}
-	info, err := fetchIntegrations(c, cmd.Context())
+	info, err := fetchServiceList(c, cmd.Context())
 	if err != nil {
 		return err
 	}

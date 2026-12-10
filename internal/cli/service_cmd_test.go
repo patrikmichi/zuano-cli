@@ -295,7 +295,7 @@ func TestBuildServiceCommands_RegistersOnlyAccessibleServicesWithTools(t *testin
 	t.Setenv("ZUANO_API_KEY", "")
 
 	root := &cobra.Command{Use: "zuano"}
-	if err := BuildServiceCommands(root, "http://example.invalid"); err != nil {
+	if err := BuildServiceCommand(root, "http://example.invalid", "clockify"); err != nil {
 		t.Fatalf("BuildServiceCommands: %v", err)
 	}
 
@@ -328,7 +328,7 @@ func TestBuildServiceCommandsRejectsCollisionWithStaticCommand(t *testing.T) {
 	root := &cobra.Command{Use: "zuano"}
 	root.AddCommand(&cobra.Command{Use: "login"}) // pre-registered static command
 
-	err := BuildServiceCommands(root, srv.URL)
+	err := BuildServiceCommand(root, srv.URL, "login")
 	if err == nil {
 		t.Fatal("expected a collision error when a discovered service name matches a static command")
 	}
@@ -360,7 +360,7 @@ func TestBuildServiceCommandsRejectsReservedName(t *testing.T) {
 	defer srv.Close()
 
 	root := &cobra.Command{Use: "zuano"} // "help" not yet materialized in root.Commands()
-	err := BuildServiceCommands(root, srv.URL)
+	err := BuildServiceCommand(root, srv.URL, "help")
 	if err == nil {
 		t.Fatal("expected a collision error when a discovered service is named \"help\"")
 	}

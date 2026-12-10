@@ -13,7 +13,8 @@ talk to the gateway's service catalog and to the account-linking endpoints.
 | `--status` | Adds a STATUS column (one probe per listed connector) |
 | `--json` | Raw rows for scripts |
 | `zuano connect <slug>` | Links your account for one connector |
-| `zuano services` | Tool counts per service, followed by `connected`, `not connected` or `not connected (admin)` for services that take credentials. `--no-status` skips the probes |
+| `zuano search <words> [--connectors a,b] [--limit N] [--catalog] [--market cc] [--with recipes,skills]` | Tools ranked by the gateway's own tool search, as `<service>.<tool>` with their risk. It finds tools without listing every service's tools. `--catalog` adds apps you have not connected |
+| `zuano services` | Tool counts per service, followed by `connected`, `not connected` or `not connected (admin)` for services that take credentials. `--no-status` skips the probes. It asks the gateway for the services without their tools (`GET /api/integrations?tools=none`) |
 
 Status labels: `connected` (credentials resolve for you), `not connected`
 (`zuano connect` them), `not connected (admin)` (an administrator manages the

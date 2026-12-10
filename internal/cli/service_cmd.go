@@ -5,9 +5,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -49,10 +51,40 @@ type IntegrationsResponse struct {
 	ServiceCount int                `json:"serviceCount"`
 	ToolCount    int                `json:"toolCount"`
 	Services     []DiscoveryService `json:"services"`
+	// Next is set when the gateway stopped the list at its budget: services
+	// exist beyond it, reachable by name or by search.
+	Next string `json:"next,omitempty"`
 }
 
-// fetchIntegrations calls the always-on GET /api/integrations discovery endpoint and returns the full service+tool catalog (with descriptions and input schemas) for the calling principal.
-func fetchIntegrations(c *client.Client, parents ...context.Context) (_ *IntegrationsResponse, err error) {
+// fetchIntegrations calls the always-on GET /api/integrations discovery endpoint and returns the full service+tool catalog (with descriptions and input schemas) for the calling principal. At thousands of services that is large: a caller that needs the services only asks fetchServiceList, one that needs one service's tools fetchService.
+func fetchIntegrations(c *client.Client, parents ...context.Context) (*IntegrationsResponse, error) {
+	return fetchIntegrationsAt(c, "", parents...)
+}
+
+// fetchServiceList asks for the services without their tools.
+func fetchServiceList(c *client.Client, parents ...context.Context) (*IntegrationsResponse, error) {
+	return fetchIntegrationsAt(c, "?tools=none", parents...)
+}
+
+// fetchService asks for one service with its tools. A gateway that does not
+// narrow the answer sends every service, so the caller still picks its own by
+// id; one that does not know the service answers 404, which is an empty list.
+func fetchService(c *client.Client, id string, parents ...context.Context) (*IntegrationsResponse, error) {
+	out, err := fetchIntegrationsAt(c, "?service="+url.QueryEscape(id), parents...)
+	var notFound *integrationsStatusError
+	if errors.As(err, &notFound) && notFound.status == http.StatusNotFound {
+		return &IntegrationsResponse{OK: true}, nil
+	}
+	return out, err
+}
+
+type integrationsStatusError struct{ status int }
+
+func (e *integrationsStatusError) Error() string {
+	return fmt.Sprintf("integrations request failed (%d)", e.status)
+}
+
+func fetchIntegrationsAt(c *client.Client, query string, parents ...context.Context) (_ *IntegrationsResponse, err error) {
 	parent := context.Background()
 	if len(parents) > 0 && parents[0] != nil {
 		parent = parents[0]
@@ -63,7 +95,7 @@ func fetchIntegrations(c *client.Client, parents ...context.Context) (_ *Integra
 	}
 	defer cancel()
 	defer func() { err = timeoutCause(ctx, err) }()
-	resp, err := c.GetContext(ctx, "/api/integrations")
+	resp, err := c.GetContext(ctx, "/api/integrations"+query)
 	if err != nil {
 		return nil, fmt.Errorf("GET /api/integrations: %w", err)
 	}
@@ -75,7 +107,7 @@ func fetchIntegrations(c *client.Client, parents ...context.Context) (_ *Integra
 		return nil, nil
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("integrations request failed (%d)", resp.StatusCode)
+		return nil, &integrationsStatusError{status: resp.StatusCode}
 	}
 
 	var out IntegrationsResponse
@@ -465,19 +497,25 @@ func commandNameCollides(root *cobra.Command, name string) bool {
 	return false
 }
 
-func BuildServiceCommands(root *cobra.Command, gatewayURL string) error {
+// BuildServiceCommand registers the commands of one service, the word the
+// person typed, with one request that asks for that service only: the tool
+// commands of every other service are never fetched.
+func BuildServiceCommand(root *cobra.Command, gatewayURL, service string) error {
+	if !validServiceID.MatchString(service) {
+		return nil
+	}
 	c, err := client.Resolve(gatewayURL)
 	if err != nil {
 		return nil // not logged in — skip dynamic registration
 	}
 
-	info, err := fetchIntegrations(c, root.Context())
-	if err != nil || info == nil || len(info.Services) == 0 {
+	info, err := fetchService(c, service, root.Context())
+	if err != nil || info == nil {
 		return nil // unreachable/unauthenticated — degrade gracefully
 	}
 
 	for _, svc := range info.Services {
-		if !svc.Accessible || len(svc.Tools) == 0 {
+		if svc.ID != service || !svc.Accessible || len(svc.Tools) == 0 {
 			continue
 		}
 		serviceID := svc.ID

@@ -139,11 +139,14 @@ func TestFullRootDiscoveredServiceIsExecutable(t *testing.T) {
 	}
 }
 
-// TestStaticCommandNameCannotBeReplacedByDiscoveredService is the third
-// named acceptance item: a discovered catalog service must never shadow (or
-// be shadowed by) a built-in command — it must fail loudly instead.
-func TestStaticCommandNameCannotBeReplacedByDiscoveredService(t *testing.T) {
+// TestServiceOtherThanTheOneAskedForIsNotRegistered: the gateway is asked for
+// the one word the person typed. An answer that holds another service, one named
+// like a built-in command for instance, registers nothing.
+func TestServiceOtherThanTheOneAskedForIsNotRegistered(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query().Get("service"); got != "nonstatic-candidate" {
+			t.Errorf("service query = %q, want the typed word", got)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok": true, "serviceCount": 1, "toolCount": 1,
@@ -162,14 +165,15 @@ func TestStaticCommandNameCannotBeReplacedByDiscoveredService(t *testing.T) {
 	t.Setenv("ZUANO_API_KEY", "synthetic-test-key")
 
 	root := newRootCmd()
-	err := prepareDynamicCommands(root, []string{"nonstatic-candidate-triggers-discovery"})
-	if err == nil {
-		t.Fatal("expected an error when a discovered service collides with the static \"login\" command")
+	if err := prepareDynamicCommands(root, []string{"nonstatic-candidate"}); err != nil {
+		t.Fatal(err)
 	}
-
 	for _, c := range root.Commands() {
 		if c.Name() == "login" && len(c.Commands()) != 0 {
-			t.Fatalf("static login command must not gain sub-commands from a colliding discovered service: %v", c.Commands())
+			t.Fatalf("static login command must not gain sub-commands from another service: %v", c.Commands())
+		}
+		if c.Name() == "nonstatic-candidate" {
+			t.Fatal("a service nobody asked for was registered")
 		}
 	}
 }

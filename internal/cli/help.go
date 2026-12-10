@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/patrikmichi/zuano-cli/internal/brand"
 )
 
 // HelpToolsCmd returns the `zuano help-tools [service]` cobra command.
@@ -42,7 +44,12 @@ Examples:
 				return err
 			}
 
-			info, err := fetchIntegrations(c, cmd.Context())
+			var info *IntegrationsResponse
+			if len(args) == 1 {
+				info, err = fetchService(c, args[0], cmd.Context())
+			} else {
+				info, err = fetchIntegrations(c, cmd.Context())
+			}
 			if err != nil {
 				return fmt.Errorf("fetch integrations: %w", err)
 			}
@@ -103,6 +110,9 @@ Examples:
 						fmt.Fprintf(cmd.OutOrStdout(), "  %s\n", tool.Name)
 					}
 				}
+			}
+			if len(args) == 0 && info.Next != "" {
+				fmt.Fprintf(cmd.OutOrStdout(), "\nThe gateway listed only the first services. Name one (`%s <service>`) or find tools with `%s`.\n", brand.Cmd("help-tools"), brand.Cmd("search <what you want to do>"))
 			}
 			return nil
 		},

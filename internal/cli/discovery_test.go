@@ -1,0 +1,232 @@
+package cli
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/spf13/cobra"
+)
+
+// narrowingGateway answers /api/integrations as the gateway's discovery
+// contract for thousands of services describes it: tools=none sends services
+// without tool arrays, service=<id> one service with its tools (404 when it
+// is unknown), and the bare request the whole catalogue. honours=false is the
+// gateway before that, which ignores both parameters.
+type narrowingGateway struct {
+	mu      sync.Mutex
+	queries []string
+}
+
+func (g *narrowingGateway) serve(t *testing.T, honours bool) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/integrations" {
+			http.NotFound(w, r)
+			return
+		}
+		g.mu.Lock()
+		g.queries = append(g.queries, r.URL.RawQuery)
+		g.mu.Unlock()
+		all := integrationsFixture()
+		services := all.Services
+		if honours {
+			q := r.URL.Query()
+			switch {
+			case q.Get("service") != "":
+				var one []DiscoveryService
+				for _, s := range services {
+					if s.ID == q.Get("service") {
+						one = append(one, s)
+					}
+				}
+				if len(one) == 0 {
+					jsonHandler(http.StatusNotFound, map[string]any{"ok": false, "error": "unknown service"})(w, r)
+					return
+				}
+				services = one
+			case q.Get("tools") == "none":
+				stripped := make([]DiscoveryService, len(services))
+				for i, s := range services {
+					s.Tools = nil
+					stripped[i] = s
+				}
+				services = stripped
+			}
+		}
+		all.Services = services
+		jsonHandler(http.StatusOK, all)(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestServicesAsksForNoToolsAndStillPrintsWhatTheGatewayCounted(t *testing.T) {
+	for _, honours := range []bool{true, false} {
+		g := &narrowingGateway{}
+		withAPIKeyGateway(t, g.serve(t, honours))
+		out, err := runCommand(t, ServicesCmd(), "--no-status")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(g.queries) != 1 || g.queries[0] != "tools=none" {
+			t.Errorf("honours=%v: queries = %v, want one with tools=none", honours, g.queries)
+		}
+		if !strings.Contains(out, "clockify") || !strings.Contains(out, "2 tools") {
+			t.Errorf("honours=%v:\n%s", honours, out)
+		}
+	}
+}
+
+func TestHelpToolsAsksForTheOneServiceByName(t *testing.T) {
+	for _, honours := range []bool{true, false} {
+		g := &narrowingGateway{}
+		withAPIKeyGateway(t, g.serve(t, honours))
+		out, err := runCommand(t, HelpToolsCmd(), "clockify")
+		if err != nil || !strings.Contains(out, "list_workspaces") || strings.Contains(out, "list_repos") {
+			t.Fatalf("honours=%v: %v\n%s", honours, err, out)
+		}
+		if len(g.queries) != 1 || g.queries[0] != "service=clockify" {
+			t.Errorf("honours=%v: queries = %v", honours, g.queries)
+		}
+		if _, err := runCommand(t, HelpToolsCmd(), "nope"); err == nil || !strings.Contains(err.Error(), "unknown service: nope") {
+			t.Errorf("honours=%v: unknown service: %v", honours, err)
+		}
+	}
+}
+
+func TestServiceCommandFetchesOnlyTheServiceTyped(t *testing.T) {
+	for _, honours := range []bool{true, false} {
+		g := &narrowingGateway{}
+		withAPIKeyGateway(t, g.serve(t, honours))
+		root := &cobra.Command{Use: "zuano"}
+		if err := BuildServiceCommand(root, g.queries2URL(t), "clockify"); err != nil {
+			t.Fatal(err)
+		}
+		if len(g.queries) != 1 || g.queries[0] != "service=clockify" {
+			t.Errorf("honours=%v: queries = %v", honours, g.queries)
+		}
+		var names []string
+		for _, c := range root.Commands() {
+			names = append(names, c.Name())
+			for _, sub := range c.Commands() {
+				names = append(names, c.Name()+"."+sub.Name())
+			}
+		}
+		if strings.Join(names, ",") != "clockify,clockify.list_workspaces,clockify.raw_tool" {
+			t.Errorf("honours=%v: commands = %v", honours, names)
+		}
+	}
+}
+
+func (g *narrowingGateway) queries2URL(t *testing.T) string {
+	t.Helper()
+	u, err := url.Parse(strings.TrimSpace(os.Getenv("ZUANO_URL")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u.String()
+}
+
+func TestServiceCommandOfAnUnknownServiceRegistersNothing(t *testing.T) {
+	g := &narrowingGateway{}
+	withAPIKeyGateway(t, g.serve(t, true))
+	root := &cobra.Command{Use: "zuano"}
+	if err := BuildServiceCommand(root, g.queries2URL(t), "nope"); err != nil || len(root.Commands()) != 0 {
+		t.Errorf("err %v, commands %d", err, len(root.Commands()))
+	}
+	if err := BuildServiceCommand(root, g.queries2URL(t), "a/b"); err != nil || len(g.queries) != 1 {
+		t.Errorf("a path-like word reached the gateway: err %v, queries %v", err, g.queries)
+	}
+}
+
+// searchGateway answers tools/call on the aggregate endpoint as the gateway's
+// search_tools does: lib/mcp-router/meta-tools.ts takes query, connectors,
+// limit, catalog, market and include (recipes, skills), and answers the found
+// tools, a total, and unconnected apps when asked.
+func searchGateway(t *testing.T, calls *[]map[string]any, answer string) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/mcp" {
+			t.Errorf("path = %s", r.URL.Path)
+		}
+		var req struct {
+			Method string `json:"method"`
+			Params struct {
+				Name      string         `json:"name"`
+				Arguments map[string]any `json:"arguments"`
+			} `json:"params"`
+		}
+		b, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(b, &req)
+		if req.Method != "tools/call" {
+			jsonHandler(http.StatusOK, map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{}})(w, r)
+			return
+		}
+		allowed := map[string]bool{"query": true, "connectors": true, "limit": true, "catalog": true, "market": true, "include": true, "queries": true}
+		for k := range req.Params.Arguments {
+			if !allowed[k] {
+				t.Errorf("search_tools has no argument %q", k)
+			}
+		}
+		if req.Params.Name != "search_tools" {
+			t.Errorf("tool = %s", req.Params.Name)
+		}
+		*calls = append(*calls, req.Params.Arguments)
+		jsonHandler(http.StatusOK, map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{"content": []map[string]string{{"type": "text", "text": answer}}}})(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	withAPIKeyGateway(t, srv)
+}
+
+func TestSearchPrintsRankedToolsWithRisk(t *testing.T) {
+	var calls []map[string]any
+	searchGateway(t, &calls, `{"tools":[{"tool":"stripe.create_invoice","description":"Create an invoice","risk":"write","readOnly":false,"verified":true},{"tool":"fakturoid.create_invoice","description":"Vytvori fakturu","risk":"write","readOnly":false}],"total":7,"unconnected":[{"tool":"xero.create_invoice","app":"Xero","description":"Create","risk":"write"}],"unconnectedTotal":1}`)
+	out, err := runCommand(t, SearchCmd(), "create", "invoice", "--connectors", "stripe,fakturoid", "--limit", "5", "--catalog", "--market", "cz")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, want := range []string{"stripe.create_invoice (verified)", "write", "fakturoid.create_invoice", "5 more match", "Not connected yet", "xero.create_invoice"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
+	if strings.Index(out, "stripe.create_invoice") > strings.Index(out, "fakturoid.create_invoice") {
+		t.Error("the gateway's ranking was reordered")
+	}
+	a := calls[0]
+	conn, _ := a["connectors"].([]any)
+	inc, _ := a["include"].([]any)
+	if a["query"] != "create invoice" || len(conn) != 2 || a["limit"] != float64(5) || a["catalog"] != true || a["market"] != "cz" || len(inc) != 0 {
+		t.Errorf("arguments = %v", a)
+	}
+}
+
+func TestSearchNothingMatchedAndJSON(t *testing.T) {
+	var calls []map[string]any
+	searchGateway(t, &calls, `{"tools":[],"total":0,"hint":"Nothing matched. If the app is missing from the catalog, ask for it with the request_app tool."}`)
+	out, err := runCommand(t, SearchCmd(), "teleport")
+	if err != nil || !strings.Contains(out, "Nothing matched.") || !strings.Contains(out, "request_app") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if out, err := runCommand(t, SearchCmd(), "teleport", "--json"); err != nil || !strings.Contains(out, `"total":0`) {
+		t.Errorf("--json: %v\n%s", err, out)
+	}
+	if _, err := runCommand(t, SearchCmd(), "x", "--with", "recipes,skills"); err != nil {
+		t.Fatal(err)
+	}
+	if inc, _ := calls[len(calls)-1]["include"].([]any); len(inc) != 2 {
+		t.Errorf("include = %v", inc)
+	}
+	for name, args := range map[string][]string{"limit 0": {"x", "--limit", "0"}, "limit 51": {"x", "--limit", "51"}, "market": {"x", "--market", "czech"}, "with": {"x", "--with", "tools"}} {
+		if _, err := runCommand(t, SearchCmd(), args...); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}

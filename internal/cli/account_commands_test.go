@@ -730,7 +730,7 @@ func TestBuildServiceCommands_RegistersCallableToolCommands(t *testing.T) {
 	withAPIKeyGateway(t, srv)
 
 	root := &cobra.Command{Use: "zuano"}
-	if err := BuildServiceCommands(root, srv.URL); err != nil {
+	if err := BuildServiceCommand(root, srv.URL, "clockify"); err != nil {
 		t.Fatalf("BuildServiceCommands: %v", err)
 	}
 	var names []string
@@ -753,7 +753,7 @@ func TestBuildServiceCommands_RegistersCallableToolCommands(t *testing.T) {
 func TestBuildServiceCommands_DegradesOnDiscoveryFailure(t *testing.T) {
 	withAPIKeyGateway(t, integrationsServer(t, http.StatusInternalServerError, nil))
 	root := &cobra.Command{Use: "zuano"}
-	if err := BuildServiceCommands(root, os.Getenv("ZUANO_URL")); err != nil {
+	if err := BuildServiceCommand(root, os.Getenv("ZUANO_URL"), "clockify"); err != nil {
 		t.Fatalf("discovery failure must not abort startup: %v", err)
 	}
 	if len(root.Commands()) != 0 {

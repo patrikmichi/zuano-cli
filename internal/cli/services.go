@@ -3,6 +3,8 @@ package cli
 import (
 	"fmt"
 
+	"github.com/patrikmichi/zuano-cli/internal/brand"
+
 	"github.com/spf13/cobra"
 )
 
@@ -16,7 +18,7 @@ func ServicesCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "services",
 		Short: "List available gateway services and whether your account is connected",
-		Long: `Calls GET /api/integrations and prints the services accessible to the current session.
+		Long: `Calls GET /api/integrations?tools=none and prints the services accessible to the current session.
 
 Each service that takes credentials is followed by its connection status:
 connected, not connected, or not connected (admin) when an administrator
@@ -33,7 +35,7 @@ manages the shared credentials. Link your own account with 'zuano connect
 				return err
 			}
 
-			info, err := fetchIntegrations(c, cmd.Context())
+			info, err := fetchServiceList(c, cmd.Context())
 			if err != nil {
 				return fmt.Errorf("services failed: %w", err)
 			}
@@ -55,6 +57,9 @@ manages the shared credentials. Link your own account with 'zuano connect
 					marker = "  " + linkLabel(svc, links)
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "  %-20s %3d tools%s\n", svc.ID, svc.ToolCount, marker)
+			}
+			if info.Next != "" {
+				fmt.Fprintf(cmd.OutOrStdout(), "\nThe gateway listed only the first services. Find others with `%s`.\n", brand.Cmd("search <what you want to do>"))
 			}
 			return nil
 		},

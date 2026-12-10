@@ -70,3 +70,10 @@ changed their flags or their output.
   `list` takes `--difficulty`, and `settings` takes `--mine on|off` and
   `--contribute on|off`. A rebase that meets a part both sides changed lists it
   and changes nothing until you choose.
+- **Discovery asks for less.** `zuano services` requests the services without
+  their tools (`tools=none`); `zuano help-tools <service>` and `zuano connect`
+  request that one service (`service=`); a service's own commands
+  (`zuano <service> <tool>`) fetch only the service you typed instead of every
+  service's tools at every start. A gateway that does not narrow the answer still
+  works, with the larger answer. New `zuano search <words>` ranks tools with their
+  risk (`--connectors`, `--limit`, `--catalog`, `--market`, `--with`).

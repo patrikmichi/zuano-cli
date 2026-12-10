@@ -58,7 +58,7 @@ func buildVersionString(version, commit, date string) string {
 
 var staticCommandNames = map[string]bool{
 	"login": true, "logout": true, "whoami": true, "authorize": true,
-	"call": true, "services": true, "tokens": true, "config": true,
+	"call": true, "services": true, "search": true, "tokens": true, "config": true,
 	"help-tools": true, "help": true, "completion": true, "sync": true,
 	"publish": true, "skill": true, "agent": true, "mcp": true,
 	"providers": true, "doctor": true, "recover": true, "history": true,
@@ -121,7 +121,7 @@ func prepareDynamicCommands(root *cobra.Command, args []string) error {
 	if err != nil || gatewayURL == "" {
 		return nil // no gateway configured / corrupt config — degrade gracefully, resolved again (with a real error) at RunE time
 	}
-	return cli.BuildServiceCommands(root, gatewayURL)
+	return cli.BuildServiceCommand(root, gatewayURL, candidate)
 }
 
 // offlineFlagPresent reports whether --offline (or --offline=<truthy>) is
@@ -204,6 +204,7 @@ func newRootCmd() *cobra.Command {
 		cli.AuditCmd(),
 		cli.PolicyCmd(),
 		cli.ServicesCmd(),
+		cli.SearchCmd(),
 		cli.ConnectorsCmd(),
 		cli.ConnectCmd(),
 		cli.TokensCmd(),

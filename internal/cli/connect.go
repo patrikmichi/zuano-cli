@@ -143,7 +143,7 @@ func runConnect(cmd *cobra.Command, slug string, f connectFlags) error {
 	ctx := cmd.Context()
 	out := cmd.OutOrStdout()
 
-	info, err := fetchIntegrations(c, ctx)
+	info, err := fetchService(c, slug, ctx)
 	if err != nil {
 		return fmt.Errorf("connect failed: %w", err)
 	}

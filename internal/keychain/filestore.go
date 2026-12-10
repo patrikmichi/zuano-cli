@@ -21,13 +21,50 @@ import (
 // operating system's keychain. The value "file" keeps each one in its own
 // owner-only file under the config directory, for a machine with no keychain
 // service, such as a headless Linux host; it is an explicit choice because a
-// file is protected by permissions alone.
+// file is protected by permissions alone. A session saved that way records the
+// choice (storeChoiceFile), so the commands after the login, which have no
+// such variable, read the same place. The value "keychain" overrides the
+// record, and a session saved to the keychain removes it.
 const StoreEnv = "ZUANO_CREDENTIAL_STORE"
+
+// storeChoiceFile is the file in the config directory that records a login
+// made with StoreEnv=file.
+const storeChoiceFile = "credential-store"
 
 var warnFileStore sync.Once
 
 // FileStoreActive reports whether credentials are kept in files.
-func FileStoreActive() bool { return os.Getenv(StoreEnv) == "file" }
+func FileStoreActive() bool {
+	switch os.Getenv(StoreEnv) {
+	case "file":
+		return true
+	case "keychain":
+		return false
+	}
+	dir, err := config.Dir()
+	if err != nil {
+		return false
+	}
+	_, err = os.Stat(filepath.Join(dir, storeChoiceFile))
+	return err == nil
+}
+
+func recordFileStoreChoice() error {
+	dir, err := config.Dir()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, storeChoiceFile), []byte("file\n"), 0o600)
+}
+
+func clearFileStoreChoice() {
+	if dir, err := config.Dir(); err == nil {
+		_ = os.Remove(filepath.Join(dir, storeChoiceFile))
+	}
+}
 
 type storedEntry struct {
 	Service string `json:"service"`
@@ -60,10 +97,16 @@ func entryPath(service, account string) (string, error) {
 // that follow StoreEnv, and fail the same way.
 func backendSet(service, account, value string) error {
 	if !FileStoreActive() {
-		return keyring.Set(service, account, value)
+		if err := keyring.Set(service, account, value); err != nil {
+			return err
+		}
+		if os.Getenv(StoreEnv) == "keychain" {
+			clearFileStoreChoice()
+		}
+		return nil
 	}
 	warnFileStore.Do(func() {
-		fmt.Fprintf(os.Stderr, "WARNING: %s=file keeps credentials in files that only your user can read, not in a keychain. Anyone who can read your files can use them.\n", StoreEnv)
+		fmt.Fprintf(os.Stderr, "WARNING: %s=file keeps credentials in files that only your user can read, not in a keychain. Anyone who can read your files can use them. Later commands use these files until you sign in again with %s=keychain.\n", StoreEnv, StoreEnv)
 	})
 	path, err := entryPath(service, account)
 	if err != nil {
@@ -93,7 +136,10 @@ func backendSet(service, account, value string) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	return recordFileStoreChoice()
 }
 
 func backendGet(service, account string) (string, error) {

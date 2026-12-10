@@ -5,8 +5,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -43,6 +45,36 @@ type deviceReport struct {
 	Agents     []deviceAgent `json:"agents"`
 }
 
+// The gateway's device report closes a version at 40 characters and the host
+// label at 100; a longer one refuses the whole report.
+const (
+	maxVersionBytes   = 40
+	maxHostLabelBytes = 100
+)
+
+var semverPart = regexp.MustCompile(`\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?`)
+
+// reportVersion is the version string a report carries: the semantic version
+// inside whatever the program printed (a `git describe` or a banner around
+// it), without a `v` prefix or build metadata, cut to the gateway's limit.
+func reportVersion(v string) string {
+	if m := semverPart.FindString(v); m != "" {
+		v = m
+	}
+	return cutBytes(v, maxVersionBytes)
+}
+
+// cutBytes cuts s to at most n bytes without splitting a character.
+func cutBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
 // buildDeviceReport describes this machine: which coding agents are installed,
 // whether each has the gateway's MCP server, and which MCP servers each has.
 // It carries names, transports, the host of a remote URL and the program name
@@ -52,7 +84,7 @@ func buildDeviceReport(env agentsync.Env, gatewayURL, hostLabel string) (deviceR
 	if err != nil {
 		return deviceReport{}, err
 	}
-	rep := deviceReport{InstallID: in.InstallID, CLIVersion: client.Version(), OS: runtime.GOOS, Arch: runtime.GOARCH, HostLabel: hostLabel, Agents: []deviceAgent{}}
+	rep := deviceReport{InstallID: in.InstallID, CLIVersion: reportVersion(client.Version()), OS: runtime.GOOS, Arch: runtime.GOARCH, HostLabel: cutBytes(hostLabel, maxHostLabelBytes), Agents: []deviceAgent{}}
 	gateway, _, _, _ := gatewayMCPServer("auto", gatewayURL)
 	for _, id := range agentsync.Detected(env) {
 		a := deviceAgent{ID: string(id), MCPServers: []deviceMCP{}, GatewayMCP: hasGatewayEntry(env, id, gateway)}

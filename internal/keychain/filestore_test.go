@@ -39,9 +39,55 @@ func TestFileStoreKeepsASessionInAnOwnerOnlyFileAndNotInTheKeychain(t *testing.T
 			t.Errorf("mode = %o", info.Mode().Perm())
 		}
 	}
-	t.Setenv(keychain.StoreEnv, "")
+	t.Setenv(keychain.StoreEnv, "keychain")
 	if _, err := keychain.ReadToken("https://gw.example.com", "user@example.com"); !errors.Is(err, keyring.ErrNotFound) {
 		t.Errorf("the OS keychain holds the session: %v", err)
+	}
+}
+
+// A person who opted into the file store at login must not have to repeat the
+// choice in every later command: those are other processes, with no variable.
+func TestFileStoreChoiceOutlivesTheLoginProcess(t *testing.T) {
+	home := fileStoreHome(t)
+	if err := keychain.WriteToken("https://gw.example.com", "user@example.com", keychain.TokenData{AccessToken: "a", RefreshToken: "r"}); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(home, ".config", "zuano", "credential-store")
+	if runtime.GOOS != "windows" {
+		if info, err := os.Stat(marker); err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("the choice was not recorded privately: %v", err)
+		}
+	}
+	t.Setenv(keychain.StoreEnv, "")
+	if !keychain.FileStoreActive() {
+		t.Fatal("a later command does not use the file store the login chose")
+	}
+	if got, err := keychain.ReadToken("https://gw.example.com", "user@example.com"); err != nil || got.RefreshToken != "r" {
+		t.Errorf("later command: %+v %v", got, err)
+	}
+	t.Setenv(keychain.StoreEnv, "keychain")
+	if keychain.FileStoreActive() {
+		t.Error("ZUANO_CREDENTIAL_STORE=keychain did not override the recorded choice")
+	}
+	// Signing in again to the keychain ends the choice for later commands.
+	keyring.MockInit()
+	if err := keychain.WriteToken("https://gw.example.com", "user@example.com", keychain.TokenData{AccessToken: "k", RefreshToken: "k"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(keychain.StoreEnv, "")
+	if keychain.FileStoreActive() {
+		t.Error("the file store is still chosen after signing in to the keychain")
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the record of the choice remains: %v", err)
+	}
+}
+
+func TestNothingChoosesTheFileStoreByDefault(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(keychain.StoreEnv, "")
+	if keychain.FileStoreActive() {
+		t.Error("the file store is active without a choice")
 	}
 }
 

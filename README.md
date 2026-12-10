@@ -530,7 +530,7 @@ with environment variables — env always wins over the config file:
 | `ZUANO_URL` | Gateway base URL (overrides the config file) |
 | `ZUANO_API_KEY` | Non-interactive bearer auth — use in scripts/CI instead of `zuano login`. Sent only to the gateway named by `ZUANO_API_KEY_ORIGIN`, or else the one saved in the config file |
 | `ZUANO_API_KEY_ORIGIN` | The one gateway origin `ZUANO_API_KEY` may be sent to, e.g. `https://app.zuano.ai`. Needed in CI when no gateway is saved; a `--gateway-url` or `$ZUANO_URL` for another origin is refused |
-| `ZUANO_CREDENTIAL_STORE` | Set to `file` on a machine with no keychain service (a headless Linux host): sessions are kept in owner-only files under `~/.config/zuano/credentials`, with a warning. Unset, they live in the OS keychain |
+| `ZUANO_CREDENTIAL_STORE` | Set to `file` on a machine with no keychain service (a headless Linux host): sessions are kept in owner-only files under `~/.config/zuano/credentials`, with a warning. The login records the choice, so later commands, which carry no variable, read the same files; `keychain` overrides the record and a login with it ends it. Unset, and with no such record, they live in the OS keychain |
 | `ZUANO_EMAIL` | Selects which keychain-stored session to use (overrides the last `zuano login`'d identity) |
 | `ZUANO_AGENT` | `1` makes zuano use the agent profile's session, which the gateway holds to approvals, and never your own; `zuano login` then signs the agent profile in. `zuano sync` sets it for the agents it configures |
 | `ZUANO_TIMEOUT` | Limit for each gateway request, e.g. `90s` or `10m`; `0` means no limit. Defaults: 30s, 150s for tool calls and uploads. `--timeout` overrides it. A request that hits the limit exits with status 17 |

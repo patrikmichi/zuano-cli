@@ -5,7 +5,12 @@ changed their flags or their output.
 
 - **`zuano login`** fails, and names `ZUANO_CREDENTIAL_STORE=file`, when the
   keychain accepts the session but does not keep it. `ZUANO_CREDENTIAL_STORE=file`
-  keeps sessions in owner-only files on a machine with no keychain service.
+  keeps sessions in owner-only files on a machine with no keychain service; the
+  login now records that choice, so the commands after it find the session
+  without the variable (`ZUANO_CREDENTIAL_STORE=keychain` returns to the keychain).
+- **`zuano sync`** sends the gateway a clean version (the semantic part, at most
+  40 characters) and a host label of at most 100, so its device report is no
+  longer refused when the version string is long.
 - **`zuano approvals list|show`** read the channels an approval was announced in
   as the gateway lists them.
 - **`zuano compliance`**

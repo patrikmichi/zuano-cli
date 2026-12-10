@@ -32,7 +32,7 @@ func TestSecretsFollowTheFileStoreAndAFailingKeychainIsUnavailable(t *testing.T)
 	if got, err := keychain.ReadSecret("s", "N"); err != nil || got != "v" {
 		t.Fatalf("file store read = %q, %v", got, err)
 	}
-	t.Setenv(keychain.StoreEnv, "")
+	t.Setenv(keychain.StoreEnv, "keychain")
 	keyring.MockInitWithError(errors.New("locked"))
 	t.Cleanup(keyring.MockInit)
 	_, err := keychain.ReadSecret("s", "N")

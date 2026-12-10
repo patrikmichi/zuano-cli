@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"github.com/patrikmichi/zuano-cli/internal/client"
 	"io"
 	"net/http"
 	"os"
@@ -432,5 +433,36 @@ func TestAgentsAccess_EscapesTheServiceAndStopsOnARefusal(t *testing.T) {
 	_, err := runCommand(t, AgentsCmd(), "access", "agt_1", "--service", "a b&c")
 	if err == nil || q != "service=a+b%26c" {
 		t.Errorf("err = %v, query = %q", err, q)
+	}
+}
+
+// The gateway's device report schema closes version strings at 40 characters
+// and the host label at 100.
+func TestDeviceReportKeepsVersionsAndLabelWithinTheGatewaysLimits(t *testing.T) {
+	for name, tc := range map[string]struct{ in, want string }{
+		"plain":            {"0.2.3", "0.2.3"},
+		"v prefix":         {"v1.12.0", "1.12.0"},
+		"prerelease":       {"0.2.3-rc.1", "0.2.3-rc.1"},
+		"build metadata":   {"0.2.3-next+62a61b7", "0.2.3-next"},
+		"describe output":  {"v0.2.3-14-g62a61b7c9d0e1f2a3b4c5d6e7f8091a2b3c4d5e6-dirty", "0.2.3-14-g62a61b7c9d0e1f2a3b4c5d6e7f8091"},
+		"words around it":  {"Claude Code 2.1.340 (built for linux)", "2.1.340"},
+		"no semver":        {strings.Repeat("x", 90), strings.Repeat("x", 40)},
+		"dev":              {"dev", "dev"},
+		"empty":            {"", ""},
+		"multibyte at cut": {strings.Repeat("é", 30), strings.Repeat("é", 20)},
+	} {
+		if got := reportVersion(tc.in); got != tc.want || len(got) > 40 {
+			t.Errorf("%s: reportVersion(%q) = %q, want %q", name, tc.in, got, tc.want)
+		}
+	}
+	old := client.Version()
+	client.SetVersion("v0.2.3-14-g62a61b7c9d0e1f2a3b4c5d6e7f8091a2b3c4d5e6-dirty")
+	t.Cleanup(func() { client.SetVersion(old) })
+	rep, err := buildDeviceReport(fakeAgentHome(t), "https://gw.example", strings.Repeat("h", 300))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.CLIVersion) > 40 || !strings.HasPrefix(rep.CLIVersion, "0.2.3") || len(rep.HostLabel) > 100 {
+		t.Errorf("report = %q (%d), label %d", rep.CLIVersion, len(rep.CLIVersion), len(rep.HostLabel))
 	}
 }

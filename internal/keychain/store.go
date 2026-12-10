@@ -96,7 +96,7 @@ func WriteProfileToken(profile Profile, gatewayOrigin, email string, data TokenD
 		return fmt.Errorf("marshal token: %w", err)
 	}
 	account := accountKey(profile, gatewayOrigin, email)
-	hint := "On Linux, ensure a D-Bus session and gnome-keyring or kwallet is running, or set " + StoreEnv + "=file to keep credentials in owner-only files"
+	hint := "On Linux, ensure a D-Bus session and gnome-keyring or kwallet is running. On a machine without one, run login with " + StoreEnv + "=file to keep credentials in owner-only files (later commands find them), or use ZUANO_API_KEY"
 	if err := storeSet(serviceName, account, string(raw)); err != nil {
 		return fmt.Errorf("could not store token in system keychain for %s@%s: %w\n%s", email, gatewayOrigin, err, hint)
 	}

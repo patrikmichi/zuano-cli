@@ -65,36 +65,51 @@ type Shim struct {
 	Logf   func(format string, args ...any)
 
 	toAgent, toChild *LineWriter
-	mu               sync.Mutex
-	pending          map[string]pending
 	seen             map[string]bool
-	// cond is signalled when a call is decided or a report finishes; closing
-	// stops new calls from being taken once the server or the agent is gone.
-	cond      *sync.Cond
-	closing   bool
-	deciding  int
-	reporting int
-	// known holds the property names the served tools declare; only these
-	// are named in what is printed about an argument.
-	known map[string]bool
+
+	// mu guards everything below; calls changes only in step.
+	mu      sync.Mutex
+	pending map[string]pending
+	cond    *sync.Cond
+	closing bool
+	// open counts the tools/call entries in pending: calls not yet settled.
+	open int
+	// known holds, per tool, the property names its schema declares; only
+	// these are named in what is printed about an argument. The inner maps are
+	// never changed once stored.
+	known map[string]map[string]bool
 }
 
-// Bounds on waiting at shutdown: for the gateway to decide calls already asked
-// about, and for failures to be reported.
+// settleWait bounds shutdown: the time to let decisions come in and failures
+// be reported before the shim lets go.
+const settleWait = 10 * time.Second
+
+// reportWait bounds one report to the gateway.
+const reportWait = 5 * time.Second
+
+// callState is where a tools/call stands. It changes only in step, under mu.
+type callState int
+
 const (
-	decideWait = 10 * time.Second
-	reportWait = 5 * time.Second
+	// deciding: registered, the gateway has been asked and has not answered.
+	deciding callState = iota
+	// sent: allowed, and given to the server. A report is owed unless the
+	// server answers.
+	sent
+	// answering: the server answered and the result is being checked.
+	answering
+	// failing: the call is being reported as failed; the server's answer, if
+	// it ever comes, is dropped.
+	failing
 )
 
 type pending struct {
 	method string
 	tool   string
 	call   Decision
-	// deciding is a call the gateway has been asked about and has not answered.
-	deciding bool
-	// settled is a call whose outcome has been reported (the agent cancelled
-	// it); the server's late answer is dropped.
-	settled bool
+	state  callState
+	// cancelled is set on a call still being decided when the agent gave up on it.
+	cancelled bool
 }
 
 func (s *Shim) logf(format string, args ...any) {
@@ -103,12 +118,17 @@ func (s *Shim) logf(format string, args ...any) {
 	}
 }
 
+// take removes and returns what is waiting on id for a method other than
+// tools/call.
 func (s *Shim) take(id json.RawMessage) (pending, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p, ok := s.pending[string(id)]
+	if !ok || p.method == "tools/call" {
+		return pending{}, false
+	}
 	delete(s.pending, string(id))
-	return p, ok
+	return p, true
 }
 
 func (s *Shim) put(id json.RawMessage, p pending) {
@@ -130,95 +150,11 @@ func (s *Shim) Run(ctx context.Context) error {
 	go func() { errs <- s.fromAgent(ctx) }()
 	go func() { errs <- s.fromChild(ctx) }()
 	err := <-errs
-	s.mu.Lock()
-	s.closing = true
-	s.mu.Unlock()
 	if closer, ok := s.ChildW.(io.Closer); ok {
 		_ = closer.Close()
 	}
-	s.settleOutstanding()
+	s.shutdown()
 	return err
-}
-
-// waitUntil blocks until done holds, or the limit passes.
-func (s *Shim) waitUntil(limit time.Duration, done func() bool) {
-	expired := false
-	t := time.AfterFunc(limit, func() {
-		s.mu.Lock()
-		expired = true
-		s.cond.Broadcast()
-		s.mu.Unlock()
-	})
-	defer t.Stop()
-	s.mu.Lock()
-	for !done() && !expired {
-		s.cond.Wait()
-	}
-	s.mu.Unlock()
-}
-
-// settleOutstanding ends a run: no call is taken any more, the decisions
-// already asked for are waited for (bounded), and every call the gateway
-// allowed that never got an answer (the server died, or the agent left) is
-// reported as failed, so its approval is settled by that report and not left
-// claimed. It returns once the reports are in, or the limit has passed.
-func (s *Shim) settleOutstanding() {
-	s.waitUntil(decideWait, func() bool { return s.deciding == 0 })
-	s.mu.Lock()
-	var open []pending
-	for id, p := range s.pending {
-		if p.method == "tools/call" && !p.settled && !p.deciding {
-			open = append(open, p)
-		}
-		delete(s.pending, id)
-	}
-	s.mu.Unlock()
-	for _, p := range open {
-		s.reportAsync(p)
-	}
-	s.waitUntil(reportWait, func() bool { return s.reporting == 0 })
-}
-
-// reportAsync reports a failed call without holding anything else up.
-func (s *Shim) reportAsync(p pending) {
-	s.mu.Lock()
-	s.reporting++
-	s.mu.Unlock()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), reportWait)
-		defer cancel()
-		if _, err := s.Gov.Result(ctx, p.call, p.tool, json.RawMessage(`{"isError":true,"content":[]}`), true); err != nil {
-			s.logf("the failure of %s could not be reported: %v", p.tool, err)
-		}
-		s.mu.Lock()
-		s.reporting--
-		s.cond.Broadcast()
-		s.mu.Unlock()
-	}()
-}
-
-// cancelled settles the call an agent gave up on. It is reported once, on its
-// own goroutine, after the server has been told; what the server answers later
-// is dropped. A call still being decided is reported when its decision comes.
-func (s *Shim) cancelled(m Message) {
-	var p struct {
-		RequestID json.RawMessage `json:"requestId"`
-	}
-	if json.Unmarshal(m.Params, &p) != nil || len(p.RequestID) == 0 {
-		return
-	}
-	s.mu.Lock()
-	call, ok := s.pending[string(p.RequestID)]
-	report := false
-	if ok && call.method == "tools/call" && !call.settled {
-		call.settled = true
-		s.pending[string(p.RequestID)] = call
-		report = !call.deciding
-	}
-	s.mu.Unlock()
-	if report {
-		s.reportAsync(call)
-	}
 }
 
 func (s *Shim) fromAgent(ctx context.Context) error {
@@ -244,11 +180,13 @@ func (s *Shim) fromAgent(ctx context.Context) error {
 		}
 		raw = checked
 		if !m.IsRequest() {
-			if err := s.toChild.Raw(raw); err != nil {
-				return err
-			}
+			// The call is settled before the server is told, so its answer, if it
+			// beats the report, is already dropped.
 			if m.Method == "notifications/cancelled" {
 				s.cancelled(m)
+			}
+			if err := s.toChild.Raw(raw); err != nil {
+				return err
 			}
 			continue
 		}
@@ -274,40 +212,40 @@ func (s *Shim) agentRequest(ctx context.Context, m Message, raw []byte) error {
 		if json.Unmarshal(m.Params, &p) != nil || p.Name == "" {
 			return s.toAgent.JSON(errorResponse(m.ID, -32602, "tools/call needs a tool name"))
 		}
-		if !s.beginCall(m.ID, p.Name) {
+		if !s.step(m.ID, evBegin, pending{method: m.Method, tool: p.Name}) {
 			return s.toAgent.JSON(toolResult(m.ID, true, "The call was not made: the server has stopped.", nil))
 		}
 		d, err := s.Gov.Call(ctx, p.Name, p.Arguments)
 		if err != nil {
-			s.endCall(m.ID, d, false)
+			s.step(m.ID, evDenied, pending{})
 			s.logf("the governor failed on %s: %v", p.Name, err)
 			return s.toAgent.JSON(toolResult(m.ID, true, "The call was not made: the firewall could not decide ("+err.Error()+").", nil))
 		}
 		switch d.Kind {
 		case "allow":
-			if !s.endCall(m.ID, d, true) {
+			if !s.step(m.ID, evAllowed, pending{call: d}) {
 				return nil
 			}
 			return s.toChild.Raw(raw)
 		case "redact":
 			// The call runs with the arguments the gateway rewrote, or not at all.
 			if !isObject(d.Arguments) {
-				if s.endCall(m.ID, d, true) {
-					s.reportUnused(m.ID, p.Name, d)
+				if s.step(m.ID, evAllowed, pending{call: d}) {
+					s.step(m.ID, evAbandon, pending{})
 				}
 				return s.toAgent.JSON(toolResult(m.ID, true, "The call was not made: the firewall asked for its arguments to be changed but did not send usable changed arguments.", map[string]any{"reason": "invalid_arguments"}))
 			}
-			if !s.endCall(m.ID, d, true) {
+			if !s.step(m.ID, evAllowed, pending{call: d}) {
 				return nil
 			}
-			s.logf("the firewall cleaned the arguments of %s (%s)", p.Name, cleanedSummary(d.Rules, s.changedFields(p.Arguments, d.Arguments)))
+			s.logf("the firewall cleaned the arguments of %s (%s)", p.Name, cleanedSummary(d.Rules, s.changedFields(p.Name, p.Arguments, d.Arguments)))
 			return s.toChild.JSON(Message{JSONRPC: "2.0", ID: m.ID, Method: m.Method, Params: mustJSON(map[string]any{"name": p.Name, "arguments": d.Arguments})})
 		case "pending":
-			s.endCall(m.ID, d, false)
+			s.step(m.ID, evDenied, pending{})
 			text := "This call needs approval. " + d.Message
 			return s.toAgent.JSON(toolResult(m.ID, true, text, map[string]any{"status": "pending_approval", "approval_id": d.ApprovalID, "url": d.URL}))
 		default:
-			s.endCall(m.ID, d, false)
+			s.step(m.ID, evDenied, pending{})
 			text := "The firewall refused this call"
 			if d.Reason != "" {
 				text += " (" + d.Reason + ")"
@@ -319,54 +257,6 @@ func (s *Shim) agentRequest(ctx context.Context, m Message, raw []byte) error {
 		}
 	}
 	return s.toChild.Raw(raw)
-}
-
-// beginCall registers a call before the gateway is asked about it, so that
-// shutdown cannot miss it. It is false once the shim is stopping.
-func (s *Shim) beginCall(id json.RawMessage, tool string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closing {
-		return false
-	}
-	s.pending[string(id)] = pending{method: "tools/call", tool: tool, deciding: true}
-	s.deciding++
-	return true
-}
-
-// endCall records the gateway's answer. When the call may go on it is true;
-// it is false when the call was cancelled or the shim is stopping, in which
-// case an allowed call is reported as failed and not carried out. A call that
-// is not going on (a refusal) leaves the table.
-func (s *Shim) endCall(id json.RawMessage, d Decision, allowed bool) bool {
-	s.mu.Lock()
-	e, ok := s.pending[string(id)]
-	if ok && e.deciding {
-		s.deciding--
-		s.cond.Broadcast()
-	}
-	if !ok || !allowed || e.settled || s.closing {
-		delete(s.pending, string(id))
-		s.mu.Unlock()
-		if ok && allowed {
-			e.call = d
-			s.reportAsync(e)
-		}
-		return false
-	}
-	e.deciding, e.call = false, d
-	s.pending[string(id)] = e
-	s.mu.Unlock()
-	return true
-}
-
-// reportUnused reports a call that was allowed but is not carried out, so its
-// approval does not stay claimed.
-func (s *Shim) reportUnused(id json.RawMessage, tool string, d Decision) {
-	s.mu.Lock()
-	delete(s.pending, string(id))
-	s.mu.Unlock()
-	s.reportAsync(pending{method: "tools/call", tool: tool, call: d})
 }
 
 func mustJSON(v any) json.RawMessage {
@@ -433,28 +323,26 @@ func (s *Shim) fromChild(ctx context.Context) error {
 func (s *Shim) childResponse(ctx context.Context, m Message, raw []byte) error {
 	p, ok := s.take(m.ID)
 	if !ok {
-		return s.toAgent.Raw(raw)
+		var act callAction
+		p, act = s.answer(m.ID)
+		switch act {
+		case actDrop:
+			return nil
+		case actUnknown:
+			return s.toAgent.Raw(raw)
+		}
 	}
 	switch p.method {
 	case "tools/list":
 		return s.toolsListResponse(ctx, m, raw)
 	case "tools/call":
-		if p.settled {
-			return nil
-		}
 		isErr := len(m.Error) > 0 || resultFailed(m.Result)
 		body := m.Result
 		if len(m.Error) > 0 {
 			body = m.Error
 		}
-		s.mu.Lock()
-		s.reporting++
-		s.mu.Unlock()
 		rd, err := s.Gov.Result(ctx, p.call, p.tool, body, isErr)
-		s.mu.Lock()
-		s.reporting--
-		s.cond.Broadcast()
-		s.mu.Unlock()
+		s.step(m.ID, evSettled, pending{})
 		if err != nil {
 			s.logf("the governor failed on the result of %s: %v", p.tool, err)
 			return s.toAgent.JSON(toolResult(m.ID, true, "The result was withheld: the firewall could not check it ("+err.Error()+").", nil))
@@ -493,12 +381,10 @@ func (s *Shim) toolsListResponse(ctx context.Context, m Message, raw []byte) err
 	}
 	s.mu.Lock()
 	if s.known == nil {
-		s.known = map[string]bool{}
+		s.known = map[string]map[string]bool{}
 	}
 	for _, d := range served {
-		for k := range schemaProperties(d) {
-			s.known[k] = true
-		}
+		s.known[nameOf(d)] = schemaProperties(d)
 	}
 	s.mu.Unlock()
 	rest["tools"] = mustJSON(served)
@@ -521,9 +407,9 @@ func isObject(raw json.RawMessage) bool {
 
 // changedFields lists where two argument objects differ, by name and never by
 // value.
-func (s *Shim) changedFields(before, after json.RawMessage) []string {
+func (s *Shim) changedFields(tool string, before, after json.RawMessage) []string {
 	s.mu.Lock()
-	known := s.known
+	known := s.known[tool]
 	s.mu.Unlock()
 	return changedFields(before, after, known)
 }

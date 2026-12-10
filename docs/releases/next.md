@@ -171,6 +171,8 @@ changed their flags or their output.
   schema declares it; other keys appear as a short salted stand-in, in what is
   sent and in what is printed, and keys are screened as values too.
 - A cancel reaches the server before the failure is reported to the gateway,
-  which happens in the background. When the server ends, new calls are no
-  longer taken, decisions already asked for are waited for (up to 10 s), and
-  every allowed call is reported as failed once (up to 5 s).
+  which happens in the background. A call is settled before the server is told,
+  so an answer that beats the report is dropped. When the server ends, new
+  calls are no longer taken, and every allowed call without an answer is
+  reported as failed exactly once; shutdown waits for all of it, up to 10 s.
+  The property names printed about a rewrite are those of the called tool.

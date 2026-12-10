@@ -466,6 +466,9 @@ func TestEveryAllowedCallIsReportedOnceWhenTheServerEndsAnywhere(t *testing.T) {
 				if w.Raw([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"read"}}`, i))) != nil {
 					return
 				}
+				if i%2 == 1 && w.Raw([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":%d}}`, i))) != nil {
+					return
+				}
 			}
 		}()
 		select {
@@ -501,4 +504,46 @@ func (g *countingGov) Result(ctx context.Context, d Decision, tool string, resul
 	g.reports[d.CallID]++
 	g.mu.Unlock()
 	return g.scriptedGov.Result(ctx, d, tool, result, isErr)
+}
+
+func TestNamedFieldsAreThoseOfTheCalledToolAndListsMayRaceWithCalls(t *testing.T) {
+	var mu sync.Mutex
+	var logged []string
+	gov := &scriptedGov{call: func(string, json.RawMessage) (Decision, error) {
+		return Decision{Kind: "redact", Arguments: json.RawMessage(`{"x":"[masked]"}`)}, nil
+	}}
+	st := &fakeState{tools: []Definition{
+		{"name": "a", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"x": map[string]any{}}}},
+		{"name": "b", "inputSchema": map[string]any{"type": "object"}},
+	}}
+	h := newHarnessLogging(t, gov, st, func(f string, a ...any) { mu.Lock(); logged = append(logged, fmt.Sprintf(f, a...)); mu.Unlock() })
+	h.request(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			h.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/list"}`, 100+i))
+			h.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"b","arguments":{"x":"secret"}}}`, 200+i))
+		}(i)
+	}
+	wg.Wait()
+	for i := 0; i < 40; i++ {
+		h.next()
+	}
+	h.request(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"a","arguments":{"x":"secret"}}}`)
+	mu.Lock()
+	defer mu.Unlock()
+	var forB, forA int
+	for _, l := range logged {
+		if strings.Contains(l, " b ") && strings.Contains(l, "key~") && !strings.Contains(l, "fields: x") {
+			forB++
+		}
+		if strings.Contains(l, " a ") && strings.Contains(l, "fields: x") {
+			forA++
+		}
+	}
+	if forB != 20 || forA != 1 {
+		t.Errorf("b: %d, a: %d in %q", forB, forA, logged)
+	}
 }

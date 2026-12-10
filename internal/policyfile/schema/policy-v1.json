@@ -41,7 +41,7 @@
       "type": "object",
       "properties": {
         "enable": {
-          "maxItems": 500,
+          "maxItems": 10000,
           "type": "array",
           "items": {
             "type": "string",
@@ -227,7 +227,7 @@
         "type": "object",
         "properties": {
           "tools": {
-            "maxItems": 500,
+            "maxItems": 10000,
             "type": "array",
             "items": {
               "type": "string",
@@ -235,7 +235,7 @@
             }
           },
           "patterns": {
-            "maxItems": 500,
+            "maxItems": 10000,
             "type": "array",
             "items": {
               "type": "string",
@@ -395,6 +395,14 @@
         },
         "required_routing": {
           "type": "boolean"
+        },
+        "model_review": {
+          "type": "string",
+          "enum": [
+            "off",
+            "at_pin",
+            "required"
+          ]
         },
         "local": {
           "type": "object",
@@ -607,6 +615,10 @@
                       "client_id": {
                         "type": "string",
                         "minLength": 1
+                      },
+                      "issuer": {
+                        "type": "string",
+                        "format": "uri"
                       },
                       "audience": {
                         "type": "string",
@@ -884,7 +896,7 @@
             "additionalProperties": false
           },
           "blocked_services": {
-            "maxItems": 200,
+            "maxItems": 10000,
             "type": "array",
             "items": {
               "type": "string",
@@ -892,7 +904,7 @@
             }
           },
           "blocked_tools": {
-            "maxItems": 500,
+            "maxItems": 10000,
             "type": "array",
             "items": {
               "type": "string",
@@ -1003,6 +1015,81 @@
         },
         "additionalProperties": false
       }
+    },
+    "recipes": {
+      "type": "object",
+      "properties": {
+        "serve": {
+          "type": "string",
+          "enum": [
+            "all",
+            "org_only",
+            "off"
+          ]
+        },
+        "mine_org_private": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "catalog": {
+      "type": "object",
+      "properties": {
+        "risk_rules": {
+          "maxItems": 200,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "match": {
+                "type": "object",
+                "properties": {
+                  "source": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "app": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "tool": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "category": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  }
+                },
+                "additionalProperties": false
+              },
+              "risk": {
+                "type": "string",
+                "enum": [
+                  "read",
+                  "write",
+                  "destructive",
+                  "outward"
+                ]
+              },
+              "lower": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "match",
+              "risk"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
     }
   },
   "required": [

@@ -29,8 +29,13 @@ vendored copy in `internal/cli/testdata/contracts/`. Set
 `ZUANO_CONTRACT_FIXTURES` to a directory of the gateway's own fixtures
 (`gateway/contract-fixtures`) and the tests read every file from there
 instead; a file missing from that directory fails the test. The CI job
-`gateway-contract` runs the `Contract` tests that way against the gateway's
-`main` branch.
+`gateway-contract` lays the gateway's fixtures over the vendored ones (the
+gateway's win), points the OpenAPI and policy-schema checks at the gateway's
+copies and runs every test. It compares with the repository variable
+`GATEWAY_REPO` (default `patrikmichi/zuano`) at `GATEWAY_REF` (default `main`),
+reading it with the secret `GATEWAY_REPO_READ_TOKEN`. On this repository's own
+branches a missing token, a failed checkout or missing fixtures fail the job;
+only a pull request from a fork, which gets no secrets, skips it.
 
 The documents the contract tests read from the gateway's own fixtures:
 `approval-preview.json`, `approval-full.json`, `approval-args-gone.json`,

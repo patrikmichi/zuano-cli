@@ -86,3 +86,5 @@ changed their flags or their output.
   endpoints and subscriptions, with a subscription's fields in either spelling
   and an endpoint's event types given as `{type, description}`. A refusal's
   `message` is shown in preference to its `error` code.
+- The embedded policy file schema is the gateway's current one, so `policy`
+  files that use the newer fields validate.

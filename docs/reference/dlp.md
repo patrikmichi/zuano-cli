@@ -9,18 +9,18 @@ and replaces the policy, tests a sample, lists findings and records feedback.
 | Command | Request |
 |---|---|
 | `zuano dlp policy get [--yaml]` | `GET /api/admin/dlp/policy` |
-| `zuano dlp policy apply <file> [--dry-run]` | `PUT /api/admin/dlp/policy[?dryRun=true]` with the file as YAML or JSON |
+| `zuano dlp policy apply <file> [--dry-run]` | `PUT /api/admin/dlp/policy` with `{"document"}` (the file, read as YAML or JSON); `--dry-run` posts the same document as `{"draft"}` to `POST /api/admin/dlp/impact` |
 | `zuano dlp policy versions` | `GET /api/admin/dlp/policy/versions` |
 | `zuano dlp test [--service S --tool T] [--direction in\|out] < file` | `POST /api/admin/dlp/test` |
-| `zuano dlp findings [--since 24h] [--class 'pii.*'] [--service S]` | `GET /api/admin/dlp/findings` |
+| `zuano dlp findings [--since 24h] [--class 'pii.*'] [--service S] [--cursor C]` | `GET /api/admin/dlp/findings` |
 | `zuano dlp stats [--since 7d] [--group-by class\|service\|tool\|agent\|rule]` | `GET /api/admin/dlp/stats` |
-| `zuano dlp feedback <finding> --false-positive\|--true-positive [--scope value\|tool\|path]` | `POST /api/dlp/findings/{id}/feedback` |
+| `zuano dlp feedback <finding> --detector D --false-positive\|--true-positive [--scope value\|tool\|path] [--value-key K] [--path P]` | `POST /api/dlp/findings/{id}/feedback` |
 | `zuano dlp hash --detector iban` | `POST /api/admin/dlp/hash` |
-| `zuano connectors profile <slug> [--set-residency eu --basis org_verified]` | `GET /api/admin/connectors/data-profiles`, `PUT .../{slug}/data-profile` |
+| `zuano connectors profile <slug> [--set-residency eu --basis org_verified]` | `GET` and `PUT /api/admin/connectors/{slug}/data-profile` |
 
 The shapes are in [gateway-contracts.md](gateway-contracts.md).
 
-`policy apply --dry-run` checks the file and prints the difference from the
+`policy apply --dry-run` checks the file and prints the sections and rules that differ from the
 active policy and what the new rules would have done to recent real traffic
 (blocked, held, masked, tokenized, by rule). Without `--dry-run` the file becomes
 a new version; in strict mode, or when it loosens anything, that needs a passkey

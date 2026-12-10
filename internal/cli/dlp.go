@@ -8,13 +8,14 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 
 	"github.com/patrikmichi/zuano-cli/internal/brand"
 	"github.com/patrikmichi/zuano-cli/internal/policyfile"
@@ -100,25 +101,10 @@ func dlpPolicyGetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if asYAML {
-				r, err := gatewayExchange(cmd.Context(), c, http.MethodGet, "/api/admin/dlp/policy?format=yaml", nil, nil)
-				if err != nil {
-					return err
-				}
-				if !r.ok() {
-					return r.failure()
-				}
-				_, err = cmd.OutOrStdout().Write(r.Body)
-				return err
-			}
 			var doc struct {
-				Policy struct {
-					Version int `json:"version"`
-					Spec    struct {
-						Mode  string            `json:"mode"`
-						Rules []json.RawMessage `json:"rules"`
-					} `json:"spec"`
-				} `json:"policy"`
+				Policy  json.RawMessage `json:"policy"`
+				Version *int            `json:"version"`
+				Source  *string         `json:"source"`
 			}
 			raw, err := gatewayJSON(cmd.Context(), c, http.MethodGet, "/api/admin/dlp/policy", nil, &doc)
 			if err != nil {
@@ -128,8 +114,28 @@ func dlpPolicyGetCmd() *cobra.Command {
 				printRaw(cmd.OutOrStdout(), raw)
 				return nil
 			}
-			p := doc.Policy
-			fmt.Fprintf(cmd.OutOrStdout(), "DLP policy version %d: mode %s, %d rule(s). Print it as a file with `%s`.\n", p.Version, orDash(textsafe.Clean(p.Spec.Mode)), len(p.Spec.Rules), brand.Cmd("dlp policy get --yaml"))
+			var spec struct {
+				Mode  string            `json:"mode"`
+				Rules []json.RawMessage `json:"rules"`
+			}
+			_ = json.Unmarshal(doc.Policy, &spec)
+			if asYAML {
+				var generic any
+				if err := json.Unmarshal(doc.Policy, &generic); err != nil {
+					return err
+				}
+				text, err := yaml.Marshal(generic)
+				if err != nil {
+					return err
+				}
+				_, err = cmd.OutOrStdout().Write(text)
+				return err
+			}
+			version := "unsaved"
+			if doc.Version != nil {
+				version = strconv.Itoa(*doc.Version)
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "DLP policy version %s: mode %s, %d rule(s). Print it as a file with `%s`.\n", version, orDash(textsafe.Clean(spec.Mode)), len(spec.Rules), brand.Cmd("dlp policy get --yaml"))
 			return nil
 		},
 	}
@@ -162,56 +168,72 @@ strict mode, or when it loosens anything, that needs a passkey confirmation.`,
 			if len(data) > policyfile.MaxDocumentBytes {
 				return fmt.Errorf("%s is larger than %d bytes", textsafe.Clean(args[0]), policyfile.MaxDocumentBytes)
 			}
-			contentType := "application/yaml"
-			if strings.EqualFold(filepath.Ext(args[0]), ".json") {
-				contentType = "application/json"
+			var document any
+			if err := yaml.Unmarshal(data, &document); err != nil {
+				return fmt.Errorf("%s is not a policy document: %w", textsafe.Clean(args[0]), err)
 			}
+			document = jsonCompatible(document)
 			c, err := approvalsClient(f.gatewayURL)
 			if err != nil {
 				return err
 			}
-			path := "/api/admin/dlp/policy"
+			out := cmd.OutOrStdout()
 			if dryRun {
-				path += "?dryRun=true"
+				var active struct {
+					Policy json.RawMessage `json:"policy"`
+				}
+				if _, err := gatewayJSON(cmd.Context(), c, http.MethodGet, "/api/admin/dlp/policy", nil, &active); err != nil {
+					return err
+				}
+				r, err := gatewayExchange(cmd.Context(), c, http.MethodPost, "/api/admin/dlp/impact?days=7", map[string]any{"draft": document}, nil)
+				if err != nil {
+					return err
+				}
+				if !r.ok() {
+					return policyFailure(cmd.ErrOrStderr(), r)
+				}
+				if f.jsonOut {
+					printRaw(out, r.Body)
+					return nil
+				}
+				var im struct {
+					Scanned        int  `json:"scanned"`
+					Cut            bool `json:"cut"`
+					WouldBlock     int  `json:"wouldBlock"`
+					WouldHold      int  `json:"wouldHold"`
+					WouldTransform int  `json:"wouldTransform"`
+					Rules          []struct {
+						RuleID string `json:"ruleId"`
+						Calls  int    `json:"calls"`
+					} `json:"rules"`
+				}
+				_ = json.Unmarshal(r.Body, &im)
+				printChanges(out, dlpPolicyChanges(active.Policy, document))
+				fmt.Fprintf(out, "Over the last 7 days (%d call(s) replayed) the new rules would have blocked %d, held %d and masked or tokenized %d.\n", im.Scanned, im.WouldBlock, im.WouldHold, im.WouldTransform)
+				for _, rule := range im.Rules {
+					fmt.Fprintf(out, "  %s: %d call(s)\n", textsafe.Clean(rule.RuleID), rule.Calls)
+				}
+				fmt.Fprintln(out, "[dry-run] nothing was changed")
+				return nil
 			}
-			r, err := gatewayExchangeRaw(cmd.Context(), c, http.MethodPut, path, contentType, data, nil)
+			r, err := gatewayExchange(cmd.Context(), c, http.MethodPut, "/api/admin/dlp/policy", map[string]any{"document": document}, nil)
 			if err != nil {
 				return err
 			}
 			if !r.ok() {
 				return policyFailure(cmd.ErrOrStderr(), r)
 			}
-			out := cmd.OutOrStdout()
 			if f.jsonOut {
 				printRaw(out, r.Body)
 				return nil
 			}
 			var res struct {
-				Version int `json:"version"`
-				Diff    struct {
-					Changes []policyfile.Change `json:"changes"`
-				} `json:"diff"`
-				Impact struct {
-					Days          int `json:"days"`
-					WouldBlock    int `json:"wouldBlock"`
-					WouldHold     int `json:"wouldHold"`
-					WouldMask     int `json:"wouldMask"`
-					WouldTokenize int `json:"wouldTokenize"`
-					ByRule        []struct {
-						Rule  string `json:"rule"`
-						Count int    `json:"count"`
-					} `json:"byRule"`
-				} `json:"impact"`
+				Version int  `json:"version"`
+				Created bool `json:"created"`
 			}
 			_ = json.Unmarshal(r.Body, &res)
-			if dryRun {
-				printChanges(out, res.Diff.Changes)
-				im := res.Impact
-				fmt.Fprintf(out, "Over the last %d day(s) the new rules would have blocked %d, held %d, masked %d and tokenized %d call(s).\n", im.Days, im.WouldBlock, im.WouldHold, im.WouldMask, im.WouldTokenize)
-				for _, br := range im.ByRule {
-					fmt.Fprintf(out, "  %s: %d\n", textsafe.Clean(br.Rule), br.Count)
-				}
-				fmt.Fprintln(out, "[dry-run] nothing was changed")
+			if !res.Created {
+				fmt.Fprintf(out, "The DLP policy already is version %d: nothing changed.\n", res.Version)
 				return nil
 			}
 			fmt.Fprintf(out, "The DLP policy is now version %d.\n", res.Version)
@@ -238,9 +260,9 @@ func dlpPolicyVersionsCmd() *cobra.Command {
 				Versions []struct {
 					Version   int    `json:"version"`
 					CreatedAt string `json:"createdAt"`
-					Actor     string `json:"actor"`
-					Mode      string `json:"mode"`
+					CreatedBy string `json:"createdBy"`
 					Source    string `json:"source"`
+					Active    bool   `json:"active"`
 				} `json:"versions"`
 			}
 			raw, err := gatewayJSON(cmd.Context(), c, http.MethodGet, "/api/admin/dlp/policy/versions", nil, &doc)
@@ -253,9 +275,13 @@ func dlpPolicyVersionsCmd() *cobra.Command {
 				return nil
 			}
 			tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-			fmt.Fprintln(tw, "VERSION\tAT\tBY\tMODE\tSOURCE")
+			fmt.Fprintln(tw, "VERSION\tAT\tBY\tSOURCE\tACTIVE")
 			for _, v := range doc.Versions {
-				fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", v.Version, textsafe.Clean(v.CreatedAt), orDash(textsafe.Clean(v.Actor)), orDash(textsafe.Clean(v.Mode)), orDash(textsafe.Clean(v.Source)))
+				active := ""
+				if v.Active {
+					active = "yes"
+				}
+				fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", v.Version, textsafe.Clean(v.CreatedAt), orDash(textsafe.Clean(v.CreatedBy)), orDash(textsafe.Clean(v.Source)), orDash(active))
 			}
 			return tw.Flush()
 		},
@@ -306,16 +332,19 @@ with masked previews and the decision. The gateway neither logs nor stores it.
 			}
 			var res struct {
 				Findings []struct {
-					Class      string `json:"class"`
-					Detector   string `json:"detector"`
-					Confidence string `json:"confidence"`
-					Count      int    `json:"count"`
-					Masked     string `json:"masked"`
+					Class    string `json:"class"`
+					Detector string `json:"detector"`
+					Level    string `json:"level"`
+					Path     string `json:"path"`
+					Preview  string `json:"preview"`
+					Action   string `json:"action"`
+					RuleID   string `json:"ruleId"`
 				} `json:"findings"`
-				Decision struct {
-					Action string `json:"action"`
-					Rule   string `json:"rule"`
-				} `json:"decision"`
+				Truncated    bool   `json:"truncated"`
+				Outcome      string `json:"outcome"`
+				WouldOutcome string `json:"wouldOutcome"`
+				Enforced     bool   `json:"enforced"`
+				Message      string `json:"message"`
 			}
 			raw, err := gatewayJSON(cmd.Context(), c, http.MethodPost, "/api/admin/dlp/test", body, &res)
 			if err != nil {
@@ -330,13 +359,19 @@ with masked previews and the decision. The gateway neither logs nor stores it.
 				fmt.Fprintln(out, "Nothing sensitive found.")
 			}
 			for _, fd := range res.Findings {
-				fmt.Fprintf(out, "  %-24s %-10s x%d  %s\n", textsafe.Clean(fd.Class), orDash(textsafe.Clean(fd.Confidence)), fd.Count, textsafe.Clean(fd.Masked))
+				fmt.Fprintf(out, "  %-24s %-10s %-10s %s\n", textsafe.Clean(fd.Class), orDash(textsafe.Clean(fd.Level)), orDash(textsafe.Clean(fd.Action)), textsafe.Clean(fd.Preview))
 			}
-			rule := ""
-			if res.Decision.Rule != "" {
-				rule = " by rule " + textsafe.Clean(res.Decision.Rule)
+			if res.Truncated {
+				fmt.Fprintln(out, "More findings were left out of the list.")
 			}
-			fmt.Fprintf(out, "Decision: %s%s\n", orDash(textsafe.Clean(res.Decision.Action)), rule)
+			decision := orDash(textsafe.Clean(res.Outcome))
+			if !res.Enforced && res.WouldOutcome != "" && res.WouldOutcome != res.Outcome {
+				decision += " (monitor mode: " + textsafe.Clean(res.WouldOutcome) + " once enforced)"
+			}
+			fmt.Fprintf(out, "Decision: %s\n", decision)
+			if res.Message != "" {
+				fmt.Fprintln(out, textsafe.Clean(res.Message))
+			}
 			return nil
 		},
 	}
@@ -350,7 +385,7 @@ with masked previews and the decision. The gateway neither logs nor stores it.
 
 func dlpFindingsCmd() *cobra.Command {
 	var f approvalFlags
-	var since, class, service string
+	var since, class, service, cursor string
 	cmd := &cobra.Command{
 		Use:   "findings [--since 24h] [--class 'pii.*'] [--service S]",
 		Short: "List what DLP found, newest first, without the values",
@@ -361,6 +396,9 @@ func dlpFindingsCmd() *cobra.Command {
 				return err
 			}
 			q := url.Values{"from": {from.Format(time.RFC3339)}}
+			if cursor != "" {
+				q.Set("cursor", cursor)
+			}
 			if class != "" {
 				q.Set("class", class)
 			}
@@ -373,16 +411,15 @@ func dlpFindingsCmd() *cobra.Command {
 			}
 			var doc struct {
 				Findings []struct {
-					ID       string `json:"id"`
-					At       string `json:"at"`
-					Class    string `json:"class"`
-					Detector string `json:"detector"`
-					Service  string `json:"service"`
-					Tool     string `json:"tool"`
-					Outcome  string `json:"outcome"`
-					Enforced bool   `json:"enforced"`
-					Count    int    `json:"count"`
+					ID       string         `json:"id"`
+					TS       string         `json:"ts"`
+					Service  string         `json:"service"`
+					Tool     string         `json:"tool"`
+					Outcome  string         `json:"outcome"`
+					Enforced bool           `json:"enforced"`
+					Classes  map[string]int `json:"classes"`
 				} `json:"findings"`
+				NextCursor string `json:"nextCursor"`
 			}
 			raw, err := gatewayJSON(cmd.Context(), c, http.MethodGet, "/api/admin/dlp/findings?"+q.Encode(), nil, &doc)
 			if err != nil {
@@ -398,15 +435,26 @@ func dlpFindingsCmd() *cobra.Command {
 				return nil
 			}
 			tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-			fmt.Fprintln(tw, "ID\tAT\tCLASS\tTOOL\tOUTCOME\tCOUNT")
+			fmt.Fprintln(tw, "ID\tAT\tCLASSES\tTOOL\tOUTCOME")
 			for _, x := range doc.Findings {
 				outcome := textsafe.Clean(x.Outcome)
 				if !x.Enforced {
 					outcome += " (monitor)"
 				}
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s.%s\t%s\t%d\n", textsafe.Clean(x.ID), textsafe.Clean(x.At), textsafe.Clean(x.Class), textsafe.Clean(x.Service), textsafe.Clean(x.Tool), outcome, x.Count)
+				names := make([]string, 0, len(x.Classes))
+				for name, n := range x.Classes {
+					names = append(names, fmt.Sprintf("%s x%d", textsafe.Clean(name), n))
+				}
+				sort.Strings(names)
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s.%s\t%s\n", textsafe.Clean(x.ID), textsafe.Clean(x.TS), strings.Join(names, ", "), textsafe.Clean(x.Service), textsafe.Clean(x.Tool), outcome)
 			}
-			return tw.Flush()
+			if err := tw.Flush(); err != nil {
+				return err
+			}
+			if doc.NextCursor != "" {
+				fmt.Fprintf(out, "\nMore findings: --cursor %s\n", textsafe.Clean(doc.NextCursor))
+			}
+			return nil
 		},
 	}
 	f.bind(cmd, "Print the response body unchanged")
@@ -414,6 +462,7 @@ func dlpFindingsCmd() *cobra.Command {
 	fl.StringVar(&since, "since", "24h", "How far back: 24h, 7d")
 	fl.StringVar(&class, "class", "", "Only this class, such as pii.* or secret.credential")
 	fl.StringVar(&service, "service", "", "Only this service")
+	fl.StringVar(&cursor, "cursor", "", "Continue after this cursor")
 	return cmd
 }
 
@@ -440,10 +489,14 @@ func dlpStatsCmd() *cobra.Command {
 				return err
 			}
 			var doc struct {
-				Stats []struct {
-					Key   string `json:"key"`
-					Count int    `json:"count"`
-				} `json:"stats"`
+				Groups []struct {
+					Key      string `json:"key"`
+					Calls    int    `json:"calls"`
+					Findings int    `json:"findings"`
+					Blocked  int    `json:"blocked"`
+					Held     int    `json:"held"`
+				} `json:"groups"`
+				Cut bool `json:"cut"`
 			}
 			raw, err := gatewayJSON(cmd.Context(), c, http.MethodGet, "/api/admin/dlp/stats?"+q.Encode(), nil, &doc)
 			if err != nil {
@@ -454,11 +507,20 @@ func dlpStatsCmd() *cobra.Command {
 				printRaw(out, raw)
 				return nil
 			}
-			for _, s := range doc.Stats {
-				fmt.Fprintf(out, "  %-32s %d\n", textsafe.Clean(s.Key), s.Count)
-			}
-			if len(doc.Stats) == 0 {
+			if len(doc.Groups) == 0 {
 				fmt.Fprintln(out, "No findings.")
+				return nil
+			}
+			tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+			fmt.Fprintln(tw, "KEY\tCALLS\tFINDINGS\tBLOCKED\tHELD")
+			for _, g := range doc.Groups {
+				fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\n", textsafe.Clean(g.Key), g.Calls, g.Findings, g.Blocked, g.Held)
+			}
+			if err := tw.Flush(); err != nil {
+				return err
+			}
+			if doc.Cut {
+				fmt.Fprintln(out, "The window held more than the gateway counts; narrow it with --since.")
 			}
 			return nil
 		},
@@ -472,32 +534,49 @@ func dlpStatsCmd() *cobra.Command {
 func dlpFeedbackCmd() *cobra.Command {
 	var f approvalFlags
 	var falsePositive, truePositive bool
-	var scope string
+	var scope, detector, valueKey, path string
 	cmd := &cobra.Command{
-		Use:   "feedback <finding-id> --false-positive|--true-positive [--scope value|tool|path]",
+		Use:   "feedback <finding-id> --detector D --false-positive|--true-positive [--scope value|tool|path]",
 		Short: "Say whether a finding was right",
-		Long: `A false positive can stop the same value (--scope value), tool or argument path
-from being flagged again, once an administrator accepts it. The finding holds no
-value; the gateway matches it by a keyed hash.`,
+		Long: `A false positive can stop a value (--scope value, with --value-key from 'dlp hash'),
+that value on one tool (--scope tool, with --value-key) or a detector on one
+argument path of one tool (--scope path, with --path) from being flagged again,
+once an administrator accepts it. The finding holds no value; the gateway
+matches by a keyed hash. --detector is the one named in the finding.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if falsePositive == truePositive {
 				return errors.New("give exactly one of --false-positive or --true-positive")
 			}
-			switch scope {
-			case "value", "tool", "path":
-			default:
+			if detector == "" {
+				return errors.New("--detector is required: the detector the finding names")
+			}
+			gatewayScope := map[string]string{"value": "value", "tool": "value_tool", "path": "detector_tool_path"}[scope]
+			if gatewayScope == "" {
 				return fmt.Errorf("invalid --scope %q: use value, tool or path", textsafe.Clean(scope))
+			}
+			if scope != "path" && valueKey == "" {
+				return errors.New("--scope value and tool need --value-key (print it with `" + brand.Cmd("dlp hash") + "`)")
+			}
+			if scope == "path" && path == "" {
+				return errors.New("--scope path needs --path, the argument path")
 			}
 			verdict := "true_positive"
 			if falsePositive {
 				verdict = "false_positive"
 			}
+			body := map[string]any{"detector": detector, "verdict": verdict, "scope": gatewayScope}
+			if valueKey != "" {
+				body["valueKey"] = valueKey
+			}
+			if path != "" {
+				body["path"] = path
+			}
 			c, err := approvalsClient(f.gatewayURL)
 			if err != nil {
 				return err
 			}
-			raw, err := gatewayWrite(cmd, c, f.jsonOut, http.MethodPost, "/api/dlp/findings/"+url.PathEscape(args[0])+"/feedback", map[string]any{"verdict": verdict, "scope": scope}, nil)
+			raw, err := gatewayWrite(cmd, c, f.jsonOut, http.MethodPost, "/api/dlp/findings/"+url.PathEscape(args[0])+"/feedback", body, nil)
 			if err != nil {
 				return err
 			}
@@ -513,6 +592,9 @@ value; the gateway matches it by a keyed hash.`,
 	cmd.Flags().BoolVar(&falsePositive, "false-positive", false, "The finding was not sensitive")
 	cmd.Flags().BoolVar(&truePositive, "true-positive", false, "The finding was right")
 	cmd.Flags().StringVar(&scope, "scope", "value", "What a false positive covers: value, tool or path")
+	cmd.Flags().StringVar(&detector, "detector", "", "The detector the finding names")
+	cmd.Flags().StringVar(&valueKey, "value-key", "", "With --scope value or tool: the key from `dlp hash`")
+	cmd.Flags().StringVar(&path, "path", "", "With --scope path: the argument path")
 	return cmd
 }
 
@@ -539,7 +621,7 @@ value is not stored. Put the key in 'allowValues' to let that value through.`,
 				return err
 			}
 			var res struct {
-				Key string `json:"key"`
+				ValueKey string `json:"valueKey"`
 			}
 			raw, err := gatewayJSON(cmd.Context(), c, http.MethodPost, "/api/admin/dlp/hash", map[string]any{"detector": detector, "value": value}, &res)
 			if err != nil {
@@ -549,7 +631,7 @@ value is not stored. Put the key in 'allowValues' to let that value through.`,
 				printRaw(cmd.OutOrStdout(), raw)
 				return nil
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), textsafe.Clean(res.Key))
+			fmt.Fprintln(cmd.OutOrStdout(), textsafe.Clean(res.ValueKey))
 			return nil
 		},
 	}
@@ -576,10 +658,13 @@ func readHashValue(cmd *cobra.Command) (string, error) {
 }
 
 type dataProfile struct {
-	Service   string `json:"service"`
-	Category  string `json:"category"`
-	Residency string `json:"residency"`
-	Basis     string `json:"basis"`
+	Service    string   `json:"service"`
+	Categories []string `json:"categories"`
+	Subjects   []string `json:"subjects"`
+	Residency  struct {
+		Regions []string `json:"regions"`
+		Basis   string   `json:"basis"`
+	} `json:"residency"`
 }
 
 func connectorsProfileCmd() *cobra.Command {
@@ -590,48 +675,146 @@ func connectorsProfileCmd() *cobra.Command {
 		Short: "Show or set where a connector's data is kept",
 		Long: `The data profile says what kind of data a connector carries and where it is
 kept, which DLP rules use ("customer data stays in the EU"). Setting the
-residency is an administrator's decision and says on what basis it is known.`,
+residency is an administrator's decision and says on what basis it is known:
+vendor_docs, vendor_dpa, contract or org_verified. --set-residency takes one
+region or several separated by commas (eu, eea, ch, uk, us, global, unknown)
+and needs a passkey confirmation.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := approvalsClient(f.gatewayURL)
 			if err != nil {
 				return err
 			}
-			set := cmd.Flags().Changed("set-residency")
-			if set {
+			path := "/api/admin/connectors/" + url.PathEscape(args[0]) + "/data-profile"
+			if cmd.Flags().Changed("set-residency") {
 				if err := refuseAgentChange(brand.Cmd("connectors profile --set-residency")); err != nil {
 					return err
 				}
 				if basis == "" {
 					return errors.New("--basis is required with --set-residency")
 				}
-				_, err := gatewayWrite(cmd, c, f.jsonOut, http.MethodPut, "/api/admin/connectors/"+url.PathEscape(args[0])+"/data-profile", map[string]any{"residency": residency, "basis": basis}, nil)
-				if err != nil {
+				regions := strings.Split(residency, ",")
+				for i := range regions {
+					regions[i] = strings.TrimSpace(regions[i])
+				}
+				if _, err := gatewayWrite(cmd, c, f.jsonOut, http.MethodPut, path, map[string]any{"residency": map[string]any{"regions": regions, "basis": basis}}, nil); err != nil {
 					return err
 				}
 			}
 			var doc struct {
-				Profiles []dataProfile `json:"profiles"`
+				Profile dataProfile `json:"profile"`
 			}
-			if _, err := gatewayJSON(cmd.Context(), c, http.MethodGet, "/api/admin/connectors/data-profiles", nil, &doc); err != nil {
+			if _, err := gatewayJSON(cmd.Context(), c, http.MethodGet, path, nil, &doc); err != nil {
+				var refusal *gatewayRefusal
+				if errors.As(err, &refusal) && refusal.Code == "not_found" {
+					return fmt.Errorf("no data profile for %q; see `%s`", textsafe.Clean(args[0]), brand.Cmd("connectors"))
+				}
 				return err
 			}
 			out := cmd.OutOrStdout()
-			for _, p := range doc.Profiles {
-				if p.Service != args[0] {
-					continue
-				}
-				if f.jsonOut {
-					return json.NewEncoder(out).Encode(p)
-				}
-				fmt.Fprintf(out, "%s: %s data, residency %s (%s)\n", textsafe.Clean(p.Service), orDash(textsafe.Clean(p.Category)), orDash(textsafe.Clean(p.Residency)), orDash(textsafe.Clean(p.Basis)))
-				return nil
+			p := doc.Profile
+			if f.jsonOut {
+				return json.NewEncoder(out).Encode(p)
 			}
-			return fmt.Errorf("no data profile for %q; see `%s`", textsafe.Clean(args[0]), brand.Cmd("connectors"))
+			fmt.Fprintf(out, "%s: %s data, residency %s (%s)\n", textsafe.Clean(p.Service), orDash(textsafe.Clean(strings.Join(p.Categories, ", "))), orDash(textsafe.Clean(strings.Join(p.Residency.Regions, ", "))), orDash(textsafe.Clean(p.Residency.Basis)))
+			return nil
 		},
 	}
 	f.bind(cmd, "Print the profile as JSON")
-	cmd.Flags().StringVar(&residency, "set-residency", "", "Where the data is kept, such as eu, eea or us")
-	cmd.Flags().StringVar(&basis, "basis", "", "How that is known: org_verified, vendor_documented, or contract")
+	cmd.Flags().StringVar(&residency, "set-residency", "", "Where the data is kept: one region or several separated by commas")
+	cmd.Flags().StringVar(&basis, "basis", "", "How that is known: vendor_docs, vendor_dpa, contract or org_verified")
 	return cmd
+}
+
+// jsonCompatible turns what YAML decoding gives (maps keyed by anything) into
+// values that encode as JSON.
+func jsonCompatible(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, e := range x {
+			x[k] = jsonCompatible(e)
+		}
+		return x
+	case map[any]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			out[fmt.Sprint(k)] = jsonCompatible(e)
+		}
+		return out
+	case []any:
+		for i, e := range x {
+			x[i] = jsonCompatible(e)
+		}
+		return x
+	}
+	return v
+}
+
+// dlpPolicyChanges lists what applying draft would change in the active
+// policy: the top-level sections that differ and the rules added, removed or
+// changed.
+func dlpPolicyChanges(active json.RawMessage, draft any) []policyfile.Change {
+	var before map[string]any
+	_ = json.Unmarshal(active, &before)
+	raw, _ := json.Marshal(draft)
+	var after map[string]any
+	_ = json.Unmarshal(raw, &after)
+	canonical := func(v any) string {
+		b, _ := json.Marshal(v)
+		return string(b)
+	}
+	rulesOf := func(doc map[string]any) map[string]string {
+		out := map[string]string{}
+		list, _ := doc["rules"].([]any)
+		for _, r := range list {
+			if rule, ok := r.(map[string]any); ok {
+				if id, ok := rule["id"].(string); ok {
+					out[id] = canonical(rule)
+				}
+			}
+		}
+		return out
+	}
+	var changes []policyfile.Change
+	sections := map[string]bool{}
+	for k := range before {
+		sections[k] = true
+	}
+	for k := range after {
+		sections[k] = true
+	}
+	names := make([]string, 0, len(sections))
+	for k := range sections {
+		if k != "rules" && canonical(before[k]) != canonical(after[k]) {
+			names = append(names, k)
+		}
+	}
+	sort.Strings(names)
+	for _, k := range names {
+		changes = append(changes, policyfile.Change{Op: "changed", Path: k})
+	}
+	was, now := rulesOf(before), rulesOf(after)
+	ids := map[string]bool{}
+	for id := range was {
+		ids[id] = true
+	}
+	for id := range now {
+		ids[id] = true
+	}
+	ruleIDs := make([]string, 0, len(ids))
+	for id := range ids {
+		ruleIDs = append(ruleIDs, id)
+	}
+	sort.Strings(ruleIDs)
+	for _, id := range ruleIDs {
+		switch {
+		case was[id] == "":
+			changes = append(changes, policyfile.Change{Op: "added", Path: "rules." + id})
+		case now[id] == "":
+			changes = append(changes, policyfile.Change{Op: "removed", Path: "rules." + id})
+		case was[id] != now[id]:
+			changes = append(changes, policyfile.Change{Op: "changed", Path: "rules." + id})
+		}
+	}
+	return changes
 }

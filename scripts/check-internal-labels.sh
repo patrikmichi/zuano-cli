@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Fails when a tracked file carries an internal review, milestone, or
-# design-doc label (finding IDs, design section refs, gateway source paths)
+# design-doc label (finding IDs, design section refs, paths into the private
+# gateway checkout or vault)
 # instead of plain-language text. Prints file:line:text for every hit.
 set -euo pipefail
 
@@ -20,11 +21,9 @@ patterns=(
   '\b[CMNLTAms][0-9]{1,2} (regression|fix)\b'
   '\b(deep|Go|code) review\b'
   'zuano-(standalone|cli-completion)'
-  'gateway/lib/'
-  'app/api/'
+  '(^|[^/A-Za-z0-9_])gateway/(lib|app)/'
   'inert until'
-  'evidence/'
-  'vault/reviews'
+  'vault/(reviews|evidence)'
 )
 
 args=()

@@ -51,6 +51,24 @@ package internal
 
 // mirrors gateway/lib/db/schema/marketplace.ts
 GO
+mkdir -p internal/evidence app/api/me
+cat >internal/evidence/ok.go <<'GO'
+package evidence
+
+// The gateway's route app/api/me/sessions/route.ts is read by this client.
+// Bundle entries are named evidence/index.json; see internal/evidence.
+// make gen GATEWAY_PROTOCOL=/path/to/gateway/lib/networks/protocol
+GO
+cat >internal/vault.go <<'GO'
+package internal
+
+// see vault/evidence/2026 for the write-up
+GO
+cat >internal/app.go <<'GO'
+package internal
+
+// mirrors the checkout's gateway/app/api/v1/x/route.ts
+GO
 echo 'R01 shipped' >docs/releases/v0.1.0.md
 echo 'example.com/mod v1.0.0 h1:R01=' >go.sum
 cp "$script" scripts/check-internal-labels.sh
@@ -63,20 +81,20 @@ code=$?
 set -e
 
 [ "$code" -eq 1 ] || fail "expected exit 1 with violations, got $code"
-for want in internal/finding.go:3: internal/tag.go:4: internal/paren.go:3: config.yml:1: internal/source.go:3:; do
+for want in internal/finding.go:3: internal/tag.go:4: internal/paren.go:3: config.yml:1: internal/source.go:3: internal/vault.go:3: internal/app.go:3:; do
   case "$out" in
     *"$want"*) ;;
     *) fail "expected a hit for $want, got: $out" ;;
   esac
 done
-for unwanted in internal/clean.go docs/releases go.sum internal/untracked.go scripts/check-internal-labels.sh; do
+for unwanted in internal/evidence/ok.go internal/clean.go docs/releases go.sum internal/untracked.go scripts/check-internal-labels.sh; do
   case "$out" in
     *"$unwanted"*) fail "unexpected hit in $unwanted: $out" ;;
   esac
 done
 
-git rm -q --cached internal/finding.go internal/tag.go internal/paren.go config.yml internal/source.go
-rm internal/finding.go internal/tag.go internal/paren.go config.yml internal/source.go
+git rm -q --cached internal/finding.go internal/tag.go internal/paren.go config.yml internal/source.go internal/vault.go internal/app.go
+rm internal/finding.go internal/tag.go internal/paren.go config.yml internal/source.go internal/vault.go internal/app.go
 
 set +e
 out="$(bash "$script" 2>&1)"

@@ -62,7 +62,7 @@ func (o fetchOptions) verify(h http.Header, body []byte, id, requestedVersion st
 	}
 	if !signed {
 		if o.warn != nil {
-			fmt.Fprintf(o.warn, "warning: the gateway did not sign %s; its integrity rests on the gateway's own checksum (use --require-signature to refuse unsigned downloads)\n", id)
+			fmt.Fprintf(o.warn, "warning: the gateway did not sign %s; its integrity rests on the gateway's own checksum (no signing keys are pinned for this gateway; use --require-signature to refuse unsigned downloads)\n", id)
 		}
 		return nil
 	}

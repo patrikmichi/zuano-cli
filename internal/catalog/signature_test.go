@@ -95,7 +95,7 @@ func TestFetchSkill_UnsignedWarnsUnlessRequired(t *testing.T) {
 	if !strings.Contains(warn.String(), "did not sign") {
 		t.Errorf("no warning: %q", warn.String())
 	}
-	if _, err := FetchSkill(doer, "res_abc", "", "", WithSigning(signing.Policy{Require: true}, nil)); err == nil || !strings.Contains(err.Error(), "--require-signature") {
+	if _, err := FetchSkill(doer, "res_abc", "", "", WithSigning(signing.Policy{Require: true}, nil)); err == nil || !strings.Contains(err.Error(), "--allow-unsigned") {
 		t.Errorf("required but unsigned = %v", err)
 	}
 }

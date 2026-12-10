@@ -58,7 +58,7 @@ func TestCheckRefusesMalformedOrMisattributedSignatures(t *testing.T) {
 
 func TestRequireRefusesUnsignedWithTheSentinel(t *testing.T) {
 	_, err := Policy{Require: true}.Check(http.Header{}, Artifact{})
-	if err == nil || !strings.Contains(err.Error(), "--require-signature") {
+	if err == nil || !strings.Contains(err.Error(), "--allow-unsigned") {
 		t.Fatalf("err = %v", err)
 	}
 }

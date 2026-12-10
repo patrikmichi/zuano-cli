@@ -61,6 +61,14 @@ every depth, no whitespace.
   refused until you review the new fingerprints and run `zuano config
   trust-key`, which asks on a terminal (or `--yes`) and is refused when
   `ZUANO_AGENT` is set.
-- A gateway that signs nothing (no keys published, or no signature on a
-  response) is allowed with a warning. `--require-signature` on `skill
-  install` and `agent install` refuses an unsigned download. A signature that is present must always verify.
+- **First contact is trust on first use.** The first `zuano login` to a
+  gateway pins whatever keys it publishes; nothing earlier can vouch for them,
+  so compare the printed fingerprints with the ones your administrator gives
+  you when that matters.
+- **Once keys are pinned, signatures are required.** `skill install` and `agent
+  install` refuse a download without a signature (including the list of
+  supporting files, which must be signed whenever the download is), because
+  from then on a missing signature is a downgrade. `--allow-unsigned` accepts
+  one for that command; a signature that is present must always verify.
+- A gateway that has never published keys has nothing pinned: an unsigned
+  download is allowed with a warning. `--require-signature` refuses it anyway.

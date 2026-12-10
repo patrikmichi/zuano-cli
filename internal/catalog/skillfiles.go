@@ -54,7 +54,7 @@ type fileList struct {
 // returned unless the list is the one the download named (its hash is in the
 // signed download when the gateway signs), the list's own signature holds
 // when keys are pinned, and every file matches its listed hash and size.
-func fetchSupportFiles(ctx context.Context, doer Doer, id, version, channel, wantListHash string, keys []signing.Key, content string) ([]SupportFile, error) {
+func fetchSupportFiles(ctx context.Context, doer Doer, id, version, channel, wantListHash string, keys []signing.Key, mustVerify bool, content string) ([]SupportFile, error) {
 	q := url.Values{"version": {version}}
 	if channel != "" {
 		q.Set("channel", channel)
@@ -64,7 +64,7 @@ func fetchSupportFiles(ctx context.Context, doer Doer, id, version, channel, wan
 	if err != nil {
 		return nil, fmt.Errorf("read the list of supporting files: %w", err)
 	}
-	if len(keys) > 0 {
+	if mustVerify || len(keys) > 0 && hdr.Get(signing.HeaderContentSignature) != "" {
 		if err := signing.VerifyContent(keys, hdr, body); err != nil {
 			return nil, fmt.Errorf("the list of supporting files: %w", err)
 		}

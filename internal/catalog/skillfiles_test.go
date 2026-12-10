@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"fmt"
@@ -214,4 +215,32 @@ func TestSupportFileCollidingWithTheBundleIsRefused(t *testing.T) {
 	if _, err := g.fetch(true); err == nil {
 		t.Fatal("a file that differs from the bundle's only in letter case was added")
 	}
+}
+
+// With --allow-unsigned a gateway that signs nothing has no signed list either;
+// a signed download or --require-signature still demands a verified list.
+func TestSupportFileListSignatureFollowsTheDownload(t *testing.T) {
+	g := newFilesGateway(t, map[string]string{"notes.txt": "n\n"})
+	inner := g.doer()
+	unsigned := doerFunc(func(ctx context.Context, path string) (*http.Response, error) {
+		resp, err := inner.GetContext(ctx, path)
+		if err == nil {
+			for _, h := range []string{signing.HeaderSignature, signing.HeaderKeyID, signing.HeaderContentSignature, signing.HeaderContentKeyID} {
+				resp.Header.Del(h)
+			}
+		}
+		return resp, err
+	})
+	if _, err := FetchSkill(unsigned, signedFixtureID, signedFixtureVersion, "", WithSigning(signing.Policy{Keys: []signing.Key{g.key}}, &bytes.Buffer{})); err != nil {
+		t.Errorf("an unsigned download with an unsigned list, allowed: %v", err)
+	}
+	if _, err := FetchSkill(unsigned, signedFixtureID, signedFixtureVersion, "", WithSigning(signing.Policy{Keys: []signing.Key{g.key}, Require: true}, &bytes.Buffer{})); err == nil {
+		t.Error("required, but an unsigned download was accepted")
+	}
+}
+
+type doerFunc func(ctx context.Context, path string) (*http.Response, error)
+
+func (f doerFunc) GetContext(ctx context.Context, path string) (*http.Response, error) {
+	return f(ctx, path)
 }

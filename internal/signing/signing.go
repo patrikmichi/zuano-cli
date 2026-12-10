@@ -74,7 +74,8 @@ func Fingerprint(k Key) string {
 type Policy struct {
 	// Keys are the keys pinned for the gateway.
 	Keys []Key
-	// Require refuses an unsigned download.
+	// Require refuses an unsigned download. The command line sets it whenever
+	// keys are pinned, unless the person passed --allow-unsigned.
 	Require bool
 }
 
@@ -85,7 +86,7 @@ func (p Policy) Check(h http.Header, a Artifact) (signed bool, err error) {
 	sig := strings.TrimSpace(h.Get(HeaderSignature))
 	if sig == "" {
 		if p.Require {
-			return false, fmt.Errorf("%w and --require-signature is set", ErrUnsigned)
+			return false, fmt.Errorf("%w, and unsigned downloads are refused (the gateway's keys are pinned, or --require-signature is set); pass --allow-unsigned to accept this one", ErrUnsigned)
 		}
 		return false, nil
 	}

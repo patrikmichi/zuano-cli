@@ -34,7 +34,7 @@ func SkillInstallCmd() *cobra.Command {
 		version    string
 		channel    string
 		gatewayURL string
-		requireSig bool
+		sig        signingFlags
 		reqs       requirementOpts
 		jsonOut    bool
 	)
@@ -90,7 +90,7 @@ Examples:
 				version:    version,
 				channel:    channel,
 				gatewayURL: gatewayURL,
-				requireSig: requireSig,
+				sig:        sig,
 				reqs:       reqs,
 				jsonOut:    jsonOut,
 			})
@@ -109,7 +109,7 @@ Examples:
 	cmd.Flags().StringVar(&version, "version", "", "Catalog install only: exact semver (default: latest on --channel)")
 	cmd.Flags().StringVar(&channel, "channel", "", "Catalog install only: stable or beta (default: gateway's default channel)")
 	cmd.Flags().StringVar(&gatewayURL, "gateway-url", "", "Gateway URL for a catalog install (default: $ZUANO_URL, then the config file)")
-	cmd.Flags().BoolVar(&requireSig, "require-signature", false, "Catalog install only: refuse a download the gateway did not sign")
+	sig.add(cmd)
 
 	return cmd
 }
@@ -123,7 +123,7 @@ type skillInstallOpts struct {
 	version    string
 	channel    string
 	gatewayURL string
-	requireSig bool
+	sig        signingFlags
 	reqs       requirementOpts
 	jsonOut    bool
 }
@@ -232,7 +232,7 @@ func fetchFromGateway(catalogID string, opts skillInstallOpts) (*agentport.Skill
 		return nil, nil, err
 	}
 
-	verify, err := signingOption(gURL, opts.requireSig)
+	verify, err := signingOption(gURL, opts.sig)
 	if err != nil {
 		return nil, nil, err
 	}

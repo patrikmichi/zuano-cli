@@ -99,7 +99,7 @@ func TestUnsignedIsAllowedUnlessRequired(t *testing.T) {
 	if signed, err := (Policy{}).Check(http.Header{}, art); err != nil || signed {
 		t.Fatalf("unsigned, not required: signed=%v err=%v", signed, err)
 	}
-	if _, err := (Policy{Require: true}).Check(http.Header{}, art); err == nil || !strings.Contains(err.Error(), "--require-signature") {
+	if _, err := (Policy{Require: true}).Check(http.Header{}, art); err == nil || !strings.Contains(err.Error(), "--allow-unsigned") {
 		t.Fatalf("unsigned, required = %v", err)
 	}
 }

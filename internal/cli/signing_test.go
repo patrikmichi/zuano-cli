@@ -92,3 +92,33 @@ func TestTrustKeyReplacesPinnedKeysOnlyWhenConfirmed(t *testing.T) {
 		t.Errorf("trust-key in agent mode = %v", err)
 	}
 }
+
+// Once the gateway's keys are pinned, an unsigned download is a downgrade, so
+// it is refused unless the person says they accept it. With no keys pinned
+// there is nothing to check against and the old behaviour (a warning) holds.
+func TestSigningIsRequiredByDefaultOnceKeysArePinned(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	_, key := keyFromSeed(1)
+	const pinned, bare = "https://pinned.example.com", "https://bare.example.com"
+	if err := config.PinSigningKeys(pinned, []signing.Key{key}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		gw             string
+		allow, require bool
+		wantRequire    bool
+	}{
+		{pinned, false, false, true},
+		{pinned, true, false, false},
+		{bare, false, false, false},
+		{bare, false, true, true},
+	} {
+		p, err := signingPolicy(c.gw, signingFlags{allowUnsigned: c.allow, requireSignature: c.require})
+		if err != nil || p.Require != c.wantRequire {
+			t.Errorf("%+v: Require = %v, %v", c, p.Require, err)
+		}
+	}
+	if _, err := signingPolicy(pinned, signingFlags{allowUnsigned: true, requireSignature: true}); err == nil {
+		t.Error("--allow-unsigned with --require-signature was accepted")
+	}
+}

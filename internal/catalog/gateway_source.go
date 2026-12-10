@@ -20,6 +20,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/patrikmichi/zuano-cli/internal/signing"
 	"io"
 	"net/http"
 	"net/url"
@@ -180,7 +181,11 @@ func FetchSkill(doer Doer, id, version, channel string, opts ...Option) (*agentp
 		if resolvedVersion == "" {
 			return nil, fmt.Errorf("catalog: %s: the download lists supporting files but names no version", id)
 		}
-		files, err := fetchSupportFiles(ctx, doer, id, resolvedVersion, channel, filesHash, newFetchOptions(opts).policy.Keys, resp.Header.Get(headerContentSha256))
+		// The list is signed whenever the download is, and must then verify;
+		// under --allow-unsigned an unsigned download has an unsigned list.
+		policy := newFetchOptions(opts).policy
+		mustVerify := policy.Require || strings.TrimSpace(resp.Header.Get(signing.HeaderSignature)) != ""
+		files, err := fetchSupportFiles(ctx, doer, id, resolvedVersion, channel, filesHash, policy.Keys, mustVerify, resp.Header.Get(headerContentSha256))
 		if err != nil {
 			return nil, fmt.Errorf("catalog: %s: %w", id, err)
 		}

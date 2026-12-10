@@ -17,9 +17,27 @@ import (
 	"github.com/patrikmichi/zuano-cli/internal/textsafe"
 )
 
+// signingFlags are the two flags that decide whether an unsigned download is
+// accepted.
+type signingFlags struct {
+	allowUnsigned, requireSignature bool
+}
+
+func (f *signingFlags) add(cmd *cobra.Command) {
+	cmd.Flags().BoolVar(&f.requireSignature, "require-signature", false, "Refuse an unsigned download even when no keys are pinned for the gateway (the default once they are)")
+	cmd.Flags().BoolVar(&f.allowUnsigned, "allow-unsigned", false, "Accept a download the gateway did not sign, although its keys are pinned (unsigned downloads are refused by default once they are)")
+}
+
 // signingPolicy builds the verification policy for a gateway from the keys
-// pinned for its origin.
-func signingPolicy(gatewayURL string, require bool) (signing.Policy, error) {
+// pinned for its origin. Once keys are pinned an unsigned download is refused
+// unless --allow-unsigned says otherwise: login pins the keys the first time a
+// gateway publishes them, and from then on a download without a signature is
+// a downgrade, not a gateway that never signed. With nothing pinned there is
+// nothing to check against, so an unsigned download only warns.
+func signingPolicy(gatewayURL string, f signingFlags) (signing.Policy, error) {
+	if f.allowUnsigned && f.requireSignature {
+		return signing.Policy{}, errors.New("--allow-unsigned and --require-signature contradict each other")
+	}
 	origin, err := config.NormalizeGatewayURL(gatewayURL)
 	if err != nil {
 		return signing.Policy{}, err
@@ -28,11 +46,11 @@ func signingPolicy(gatewayURL string, require bool) (signing.Policy, error) {
 	if err != nil {
 		return signing.Policy{}, fmt.Errorf("load config: %w", err)
 	}
-	return signing.Policy{Keys: keys, Require: require}, nil
+	return signing.Policy{Keys: keys, Require: !f.allowUnsigned && (f.requireSignature || len(keys) > 0)}, nil
 }
 
-func signingOption(gatewayURL string, require bool) (catalog.Option, error) {
-	policy, err := signingPolicy(gatewayURL, require)
+func signingOption(gatewayURL string, f signingFlags) (catalog.Option, error) {
+	policy, err := signingPolicy(gatewayURL, f)
 	if err != nil {
 		return nil, err
 	}

@@ -565,6 +565,14 @@ func TestComplianceListsReadItemsAcrossPagesAndTheOlderShape(t *testing.T) {
 	if err != nil || !strings.Contains(out, "exp_1") || !strings.Contains(out, "exp_2") || len(queries) != 2 {
 		t.Errorf("%v %v\n%s", err, queries, out)
 	}
+	js, err := runCommand(t, ComplianceCmd(), "exports", "list", "--json")
+	var merged struct {
+		Items      []map[string]any `json:"items"`
+		NextCursor *string          `json:"next_cursor"`
+	}
+	if err != nil || json.Unmarshal([]byte(js), &merged) != nil || len(merged.Items) != 2 || merged.NextCursor != nil {
+		t.Errorf("--json must hold every page: %v\n%s", err, js)
+	}
 	if out, err := runCommand(t, ComplianceCmd(), "schedules", "list"); err != nil || !strings.Contains(out, "sch_old") {
 		t.Errorf("older shape: %v\n%s", err, out)
 	}

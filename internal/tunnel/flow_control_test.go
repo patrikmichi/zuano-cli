@@ -58,3 +58,39 @@ func TestStreamOverrunReportsWhetherTheRequestWasDispatched(t *testing.T) {
 		}
 	}
 }
+
+func TestAConnectionNeverHoldsMoreThanTheQueuedByteLimit(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := &session{streams: map[uint32]*exchange{}}
+	var exs []*exchange
+	for id := uint32(1); id <= 8; id++ {
+		sctx, scancel := context.WithCancel(ctx)
+		ex := &exchange{id: id, s: s, in: make(chan Frame, streamQueue), ctx: sctx, cancel: scancel, win: newWindow(0)}
+		s.streams[id] = ex
+		exs = append(exs, ex)
+	}
+	chunk := make([]byte, 256<<10)
+	overran := 0
+	for i := 0; i < 8*(maxQueuedBytes/len(chunk)); i++ {
+		s.route(Frame{Type: FrameData, StreamID: uint32(i%8) + 1, Payload: chunk})
+		if s.queuedBytes.Load() > maxQueuedBytes {
+			t.Fatalf("the connection holds %d bytes, limit %d", s.queuedBytes.Load(), int64(maxQueuedBytes))
+		}
+	}
+	for _, ex := range exs {
+		if ex.overran.Load() {
+			overran++
+		}
+	}
+	if overran == 0 {
+		t.Error("no stream was ended for holding too much")
+	}
+	// Ending an exchange gives its queued bytes back.
+	for _, ex := range exs {
+		ex.drainQueue()
+	}
+	if got := s.queuedBytes.Load(); got != 0 {
+		t.Errorf("%d bytes still counted after every queue was drained", got)
+	}
+}

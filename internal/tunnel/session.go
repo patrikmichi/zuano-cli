@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -23,6 +24,9 @@ type session struct {
 	wmu     sync.Mutex
 	mu      sync.Mutex
 	streams map[uint32]*exchange
+	// queuedBytes is what the streams of this connection hold in their queues
+	// for exchanges that have not read it yet.
+	queuedBytes atomic.Int64
 
 	exCtx    context.Context
 	exCancel context.CancelFunc
@@ -375,10 +379,25 @@ func (s *session) route(f Frame) {
 	// Every stream's frames come through the one loop that calls this, so it
 	// never waits: a stream that has stopped reading is ended instead of
 	// holding up all the others.
+	// A frame is counted before it is queued and given back when the exchange
+	// takes it (or the exchange ends), so a connection never holds more than
+	// maxQueuedBytes however many streams it opens.
+	n := int64(len(f.Payload))
+	if s.queuedBytes.Add(n) > maxQueuedBytes {
+		s.queuedBytes.Add(-n)
+		ex.overran.Store(true)
+		ex.cancel()
+		return
+	}
 	select {
 	case ex.in <- f:
+		if ex.ctx.Err() != nil {
+			ex.drainQueue()
+		}
 	case <-ex.ctx.Done():
+		s.queuedBytes.Add(-n)
 	default:
+		s.queuedBytes.Add(-n)
 		ex.overran.Store(true)
 		ex.cancel()
 	}
@@ -415,6 +434,10 @@ func (s *session) open(f Frame) {
 // chunks of 8 KiB or more; a peer that sends more, or smaller, frames than
 // that before the exchange reads any is overrunning it.
 const streamQueue = 1024
+
+// maxQueuedBytes bounds the frames a connection holds for exchanges that have
+// not read them: room for several maximal request bodies at once.
+const maxQueuedBytes = 4 * httpBodyLimit
 
 func errorFrame(stream uint32, e *ExecError) Frame {
 	raw, _ := json.Marshal(errorPayload{Code: e.Code, Retryable: e.Retryable, Dispatched: e.Dispatched, Message: e.Msg})

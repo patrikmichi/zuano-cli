@@ -206,12 +206,26 @@ func outcomeOf(e *ExecError) string {
 	return "upstream_error"
 }
 
+// drainQueue drops the frames that were queued and never read, which no longer
+// count against the connection.
+func (ex *exchange) drainQueue() {
+	for {
+		select {
+		case f := <-ex.in:
+			ex.s.queuedBytes.Add(-int64(len(f.Payload)))
+		default:
+			return
+		}
+	}
+}
+
 func (ex *exchange) finish() {
 	ex.cancel()
 	ex.win.close()
 	ex.s.mu.Lock()
 	delete(ex.s.streams, ex.id)
 	ex.s.mu.Unlock()
+	ex.drainQueue()
 	ex.a.inflight.Add(-1)
 }
 
@@ -327,6 +341,7 @@ func (b *bodyReader) Read(p []byte) (int, error) {
 		case <-b.ex.ctx.Done():
 			b.done, b.err = true, b.ex.ctx.Err()
 		case f := <-b.ex.in:
+			b.ex.s.queuedBytes.Add(-int64(len(f.Payload)))
 			switch f.Type {
 			case FrameData:
 				pt, err := b.ex.req.Chunk(f.Payload)

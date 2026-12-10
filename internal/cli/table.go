@@ -133,10 +133,13 @@ const maxListPages = 50
 
 // listAllPages reads a list answer, {items, next_cursor}, and follows the
 // cursor to the end. A gateway that predates that shape named the array after
-// what it lists (legacyKey). raw is the first page, which --json prints.
+// what it lists (legacyKey). raw is what --json prints: the answer itself for
+// one page, and for several one document {items, next_cursor} holding every
+// row, with the cursor set only if the page limit stopped the walk.
 func listAllPages(ctx context.Context, c *client.Client, path, legacyKey string) (raw []byte, rows []map[string]any, err error) {
 	seen := map[string]bool{}
 	target := path
+	pages, last := 1, ""
 	for page := 0; page < maxListPages; page++ {
 		var doc map[string]json.RawMessage
 		body, err := gatewayJSON(ctx, c, http.MethodGet, target, nil, &doc)
@@ -161,7 +164,7 @@ func listAllPages(ctx context.Context, c *client.Client, path, legacyKey string)
 			}
 		}
 		if next == "" || seen[next] {
-			return raw, rows, nil
+			return joinedPages(raw, rows, pages, ""), rows, nil
 		}
 		seen[next] = true
 		sep := "?"
@@ -169,8 +172,27 @@ func listAllPages(ctx context.Context, c *client.Client, path, legacyKey string)
 			sep = "&"
 		}
 		target = path + sep + "cursor=" + url.QueryEscape(next)
+		pages = page + 2
+		last = next
 	}
-	return raw, rows, nil
+	return joinedPages(raw, rows, pages, last), rows, nil
+}
+
+// joinedPages is the first page's answer when it was the only one, and one
+// document with every row otherwise.
+func joinedPages(first []byte, rows []map[string]any, pages int, cursor string) []byte {
+	if pages <= 1 {
+		return first
+	}
+	doc := map[string]any{"items": rows, "next_cursor": nil}
+	if cursor != "" {
+		doc["next_cursor"] = cursor
+	}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return first
+	}
+	return out
 }
 
 // showCommand builds a command that GETs path/<arg> and prints the object

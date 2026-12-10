@@ -135,3 +135,15 @@ changed their flags or their output.
 - Compliance, DLP and similar lists follow the gateway's `{items, next_cursor}`
   answers to the last page, and still read the older shapes. Webhook
   subscriptions are read in snake_case as well as camelCase.
+- `zuano mcp wrap` keeps the firewall session id the gateway returns for each
+  wrapped server and sends it, with the package, on changes, calls and
+  snapshots. When the gateway answers `package_changed` it opens a new session
+  once and reports the tools again; if that does not settle it, the call is
+  refused and says the server's program changed and an administrator must
+  approve it (`upstream_changed` is handled the same way). A session is
+  reopened shortly before its 24 hours end. A gateway that sends no session id
+  works as before.
+- `--json` on the compliance lists prints every page as one `{items,
+  next_cursor}` document. `zuano dlp findings --json` prints one page with its
+  `next_cursor`; pass it as `--cursor` for the next.
+- The connector holds at most 32 MiB of unread request frames per connection.

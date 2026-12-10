@@ -39,7 +39,10 @@ type sessionPin struct {
 }
 
 type session struct {
-	Upstream struct {
+	// SessionID binds what the machine sends next to the package it started
+	// with. A gateway that predates it sends none.
+	SessionID string `json:"sessionId"`
+	Upstream  struct {
 		ID   string `json:"id"`
 		Slug string `json:"slug"`
 	} `json:"upstream"`
@@ -102,7 +105,15 @@ type OnlineGovernor struct {
 	pins       map[string]sessionPin
 	seen       map[string]bool
 	sessionRef string
+	openedAt   time.Time
+	// reopenMu keeps two calls that both met a changed package from opening
+	// two sessions.
+	reopenMu sync.Mutex
 }
+
+// sessionLife is how long the gateway keeps a session id; the shim opens a new
+// session a little before that.
+const sessionLife = 24*time.Hour - time.Hour
 
 func (g *OnlineGovernor) logf(format string, args ...any) {
 	if g.Logf != nil {
@@ -119,39 +130,147 @@ func randomID() string {
 // Start opens the session and takes the signed pin set.
 func (g *OnlineGovernor) Start(ctx context.Context) error {
 	g.sessionRef, g.seen = randomID(), map[string]bool{}
+	sess, pins, err := g.openSession(ctx)
+	if err != nil {
+		return err
+	}
+	if sess.Status == "quarantined" {
+		return &Refusal{Reason: "upstream_quarantined", Message: "this server is quarantined by your organisation" + suffixURL(sess.AdminURL)}
+	}
+	if sess.Status == "unknown" && sess.Settings.Unknown == "deny" {
+		return fmt.Errorf("this server is not known to the firewall and your organisation does not allow unknown servers; ask an administrator%s", suffixURL(sess.AdminURL))
+	}
+	g.mu.Lock()
+	g.sess, g.pins, g.openedAt = sess, pins, g.now()
+	g.mu.Unlock()
+	if sess.Settings.FastReads {
+		g.startFlusher()
+	}
+	return nil
+}
+
+// openSession asks the gateway for a session and its signed pin set.
+func (g *OnlineGovernor) openSession(ctx context.Context) (session, map[string]sessionPin, error) {
+	var sess session
 	r, err := g.API.Exchange(ctx, http.MethodPost, "/api/fw/local/session", map[string]any{
 		"slug": g.Upstream, "fingerprint": g.Fingerprint, "packageSpec": g.PackageSpec, "installId": g.InstallID, "agentId": g.AgentID,
 	})
 	if err != nil {
-		return fmt.Errorf("open a firewall session: %w", err)
+		return sess, nil, fmt.Errorf("open a firewall session: %w", err)
 	}
 	if r.Status < 200 || r.Status > 299 {
-		return fmt.Errorf("the gateway refused the firewall session (HTTP %d)", r.Status)
+		return sess, nil, fmt.Errorf("the gateway refused the firewall session (HTTP %d)", r.Status)
 	}
 	if g.Verify != nil {
 		if err := g.Verify(r, PurposeSession); err != nil {
-			return err
+			return sess, nil, err
 		}
 	}
-	if err := json.Unmarshal(r.Body, &g.sess); err != nil {
-		return fmt.Errorf("the firewall session could not be read: %w", err)
+	if err := json.Unmarshal(r.Body, &sess); err != nil {
+		return sess, nil, fmt.Errorf("the firewall session could not be read: %w", err)
 	}
-	if g.sess.Status == "quarantined" {
-		return &Refusal{Reason: "upstream_quarantined", Message: "this server is quarantined by your organisation" + suffixURL(g.sess.AdminURL)}
-	}
-	if g.sess.Status == "unknown" && g.sess.Settings.Unknown == "deny" {
-		return fmt.Errorf("this server is not known to the firewall and your organisation does not allow unknown servers; ask an administrator%s", suffixURL(g.sess.AdminURL))
-	}
-	g.pins = map[string]sessionPin{}
-	for _, p := range g.sess.Pins {
+	pins := map[string]sessionPin{}
+	for _, p := range sess.Pins {
 		if p.Kind == "tool" && p.State == "active" {
-			g.pins[p.Name] = p
+			pins[p.Name] = p
 		}
 	}
-	if g.sess.Settings.FastReads {
-		g.startFlusher()
+	return sess, pins, nil
+}
+
+// current is the session and pins as they are now; a reopened session
+// replaces both, so readers take a copy.
+func (g *OnlineGovernor) current() (session, map[string]sessionPin) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.sess, g.pins
+}
+
+// reopen opens a new session, unless another call already replaced the one
+// that was refused (stale is its id; empty for a gateway that sends none).
+func (g *OnlineGovernor) reopen(ctx context.Context, stale string) error {
+	g.reopenMu.Lock()
+	defer g.reopenMu.Unlock()
+	if sess, _ := g.current(); stale != "" && sess.SessionID != stale {
+		return nil
 	}
+	sess, pins, err := g.openSession(ctx)
+	if err != nil {
+		return err
+	}
+	g.mu.Lock()
+	g.sess, g.pins, g.openedAt = sess, pins, g.now()
+	g.mu.Unlock()
 	return nil
+}
+
+func changedMessage(code string) string {
+	if code == "upstream_changed" {
+		return "this server changed since it was approved (another package or another machine); an administrator must review and approve it again"
+	}
+	return "this server's program changed since it was approved; an administrator must approve it before it runs"
+}
+
+// conflictCode is the code of a 409 that means the session no longer fits the
+// server, or "".
+func conflictCode(r Reply) string {
+	if r.Status != http.StatusConflict {
+		return ""
+	}
+	var e struct {
+		Error string `json:"error"`
+	}
+	_ = json.Unmarshal(r.Body, &e)
+	if e.Error == "package_changed" || e.Error == "upstream_changed" {
+		return e.Error
+	}
+	return ""
+}
+
+// send posts a request that belongs to the session: it carries the session id
+// and the upstream id, and a session about to expire, or refused as for
+// another package, is replaced once. With resend the same request goes out
+// again on the new session; without it the caller rebuilds the request
+// (reopened is true) because what it holds came from the old session. After a
+// second refusal, or with canReopen false, the reply stands and the caller says
+// what happened.
+func (g *OnlineGovernor) send(ctx context.Context, path string, body map[string]any, resend, canReopen bool) (r Reply, reopened bool, err error) {
+	for attempt := 0; ; attempt++ {
+		sess, _ := g.current()
+		if canReopen && sess.SessionID != "" && g.now().Sub(g.openedAtTime()) > sessionLife && !reopened {
+			if err := g.reopen(ctx, sess.SessionID); err != nil {
+				return Reply{}, false, err
+			}
+			reopened = true
+			if !resend {
+				return Reply{}, true, nil
+			}
+			sess, _ = g.current()
+		}
+		body["upstream"] = sess.Upstream.ID
+		if sess.SessionID != "" {
+			body["sessionId"] = sess.SessionID
+		} else {
+			delete(body, "sessionId")
+		}
+		r, err = g.API.Exchange(ctx, http.MethodPost, path, body)
+		if err != nil || conflictCode(r) == "" || attempt > 0 || reopened || !canReopen {
+			return r, reopened, err
+		}
+		if err := g.reopen(ctx, sess.SessionID); err != nil {
+			return r, false, err
+		}
+		reopened = true
+		if !resend {
+			return r, true, nil
+		}
+	}
+}
+
+func (g *OnlineGovernor) openedAtTime() time.Time {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.openedAt
 }
 
 func suffixURL(u string) string {
@@ -161,8 +280,8 @@ func suffixURL(u string) string {
 	return " (" + u + ")"
 }
 
-func (g *OnlineGovernor) denied(tool string) bool {
-	for _, glob := range g.sess.Settings.DenyTools {
+func deniedBy(sess session, tool string) bool {
+	for _, glob := range sess.Settings.DenyTools {
 		if ok, _ := path.Match(glob, tool); ok {
 			return true
 		}
@@ -171,47 +290,65 @@ func (g *OnlineGovernor) denied(tool string) bool {
 }
 
 // Tools serves the gateway's pinned definitions for the tools the server
-// still lists unchanged, and reports the differences.
+// still lists unchanged, and reports the differences. When the report shows the
+// session belongs to another package, a new session is opened once and the
+// tools are compared with its pins and reported again.
 func (g *OnlineGovernor) Tools(ctx context.Context, live []Definition, final bool) ([]Definition, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
 	var served []Definition
-	var changes []map[string]any
-	for _, def := range live {
-		name := nameOf(def)
-		hash, err := DefHash(def)
-		if name == "" || err != nil {
-			continue
-		}
-		g.seen[name] = true
-		pin, ok := g.pins[name]
-		switch {
-		case !ok:
-			changes = append(changes, map[string]any{"kind": "tool", "name": name, "change": "added", "newHash": hash, "definition": def})
-		case pin.Hash != hash:
-			changes = append(changes, map[string]any{"kind": "tool", "name": name, "change": "modified", "oldHash": pin.Hash, "newHash": hash, "definition": def})
-			if g.sess.Settings.OnDefinitionChange == "warn" && !g.denied(name) {
+	for round := 0; ; round++ {
+		var changes []map[string]any
+		g.mu.Lock()
+		sess, pins := g.sess, g.pins
+		served = nil
+		for _, def := range live {
+			name := nameOf(def)
+			hash, err := DefHash(def)
+			if name == "" || err != nil {
+				continue
+			}
+			g.seen[name] = true
+			pin, ok := pins[name]
+			switch {
+			case !ok:
+				changes = append(changes, map[string]any{"kind": "tool", "name": name, "change": "added", "newHash": hash, "definition": def})
+			case pin.Hash != hash:
+				changes = append(changes, map[string]any{"kind": "tool", "name": name, "change": "modified", "oldHash": pin.Hash, "newHash": hash, "definition": def})
+				if sess.Settings.OnDefinitionChange == "warn" && !deniedBy(sess, name) {
+					served = append(served, cleanDefinition(pin.Definition).(map[string]any))
+				}
+			case !deniedBy(sess, name):
 				served = append(served, cleanDefinition(pin.Definition).(map[string]any))
 			}
-		case !g.denied(name):
-			served = append(served, cleanDefinition(pin.Definition).(map[string]any))
 		}
-	}
-	if final {
-		for name, pin := range g.pins {
-			if !g.seen[name] {
-				changes = append(changes, map[string]any{"kind": "tool", "name": name, "change": "removed", "oldHash": pin.Hash})
+		if final {
+			for name, pin := range pins {
+				if !g.seen[name] {
+					changes = append(changes, map[string]any{"kind": "tool", "name": name, "change": "removed", "oldHash": pin.Hash})
+				}
 			}
 		}
-		g.seen = map[string]bool{}
-	}
-	if len(changes) > 0 {
-		if _, err := g.API.Exchange(ctx, http.MethodPost, "/api/fw/local/changes", map[string]any{"upstream": g.sess.Upstream.ID, "changes": changes}); err != nil {
+		g.mu.Unlock()
+		if len(changes) == 0 {
+			break
+		}
+		r, reopened, err := g.send(ctx, "/api/fw/local/changes", map[string]any{"packageSpec": g.PackageSpec, "changes": changes}, false, round == 0)
+		if reopened && round == 0 && err == nil {
+			continue
+		}
+		if err != nil {
 			g.logf("the changes could not be reported to the gateway: %v", err)
+		} else if code := conflictCode(r); code != "" {
+			g.logf("%s", changedMessage(code))
 		}
 		for _, c := range changes {
 			g.logf("tool %v %v: hidden until an administrator reviews it", c["name"], c["change"])
 		}
+		break
+	}
+	if final {
+		g.mu.Lock()
+		g.seen = map[string]bool{}
+		g.mu.Unlock()
 	}
 	return served, nil
 }
@@ -232,28 +369,30 @@ func digestOf(raw json.RawMessage) string {
 
 // Call asks the gateway; when it cannot be reached, the setting decides.
 func (g *OnlineGovernor) Call(ctx context.Context, tool string, args json.RawMessage) (Decision, error) {
-	g.mu.Lock()
-	pin, pinned := g.pins[tool]
-	g.mu.Unlock()
-	if g.sess.Status != "active" && g.sess.Status != "" {
-		return Decision{Kind: "pending", Message: "The server is waiting for an administrator" + suffixURL(g.sess.AdminURL) + ".", URL: g.sess.AdminURL}, nil
+	sess, pins := g.current()
+	pin, pinned := pins[tool]
+	if sess.Status != "active" && sess.Status != "" {
+		return Decision{Kind: "pending", Message: "The server is waiting for an administrator" + suffixURL(sess.AdminURL) + ".", URL: sess.AdminURL}, nil
 	}
-	if !pinned || g.denied(tool) {
+	if !pinned || deniedBy(sess, tool) {
 		return Decision{Kind: "deny", Reason: "tool_not_pinned", Message: "this tool is not approved"}, nil
 	}
 	if d, ok := g.fastRead(ctx, tool, pin, args); ok {
 		return d, nil
 	}
-	body := map[string]any{"upstream": g.sess.Upstream.ID, "tool": tool, "sessionRef": g.sessionRef}
+	body := map[string]any{"tool": tool, "sessionRef": g.sessionRef}
 	if g.Screen == "local" {
 		body["argumentsDigest"] = digestOf(args)
 		body["localFindings"] = []Finding{}
 	} else {
 		body["arguments"] = args
 	}
-	r, err := g.API.Exchange(ctx, http.MethodPost, "/api/fw/local/calls", body)
+	r, _, err := g.send(ctx, "/api/fw/local/calls", body, true, true)
+	if code := conflictCode(r); err == nil && code != "" {
+		return Decision{Kind: "deny", Reason: code, Message: changedMessage(code)}, nil
+	}
 	if err != nil || r.Status < 200 || r.Status > 299 {
-		if g.sess.Settings.Offline == "allow_read_pinned" && pin.Risk == "read" {
+		if sess.Settings.Offline == "allow_read_pinned" && pin.Risk == "read" {
 			return Decision{Kind: "allow", CallID: "local-" + randomID()}, nil
 		}
 		reason := "gateway_unreachable"

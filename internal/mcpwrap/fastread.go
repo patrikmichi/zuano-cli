@@ -33,6 +33,11 @@ type policySnapshot struct {
 	Deny []string `json:"deny"`
 }
 
+func (g *OnlineGovernor) upstreamID() string {
+	sess, _ := g.current()
+	return sess.Upstream.ID
+}
+
 func (g *OnlineGovernor) now() time.Time {
 	if g.Now != nil {
 		return g.Now()
@@ -52,7 +57,7 @@ func (g *OnlineGovernor) snapshotFor(ctx context.Context) *policySnapshot {
 		return g.snap
 	}
 	g.snap = nil
-	r, err := g.API.Exchange(ctx, http.MethodPost, "/api/fw/local/snapshot", map[string]any{"upstream": g.sess.Upstream.ID})
+	r, _, err := g.send(ctx, "/api/fw/local/snapshot", map[string]any{}, true, true)
 	if err != nil || r.Status < 200 || r.Status > 299 {
 		return nil
 	}
@@ -60,7 +65,7 @@ func (g *OnlineGovernor) snapshotFor(ctx context.Context) *policySnapshot {
 		return nil
 	}
 	var s policySnapshot
-	if json.Unmarshal(r.Body, &s) != nil || s.Upstream != g.sess.Upstream.ID || !now.Before(s.ExpiresAt) {
+	if json.Unmarshal(r.Body, &s) != nil || s.Upstream != g.upstreamID() || !now.Before(s.ExpiresAt) {
 		return nil
 	}
 	until := now.Add(snapshotTTL)
@@ -75,7 +80,7 @@ func (g *OnlineGovernor) snapshotFor(ctx context.Context) *policySnapshot {
 // has to be pinned with the hash the signed snapshot lists, classified read and
 // not denied. Anything else, and any doubt, goes to the gateway.
 func (g *OnlineGovernor) fastRead(ctx context.Context, tool string, pin sessionPin, args json.RawMessage) (Decision, bool) {
-	if !g.sess.Settings.FastReads || pin.Risk != "read" {
+	if sess, _ := g.current(); !sess.Settings.FastReads || pin.Risk != "read" {
 		return Decision{}, false
 	}
 	s := g.snapshotFor(ctx)
@@ -150,7 +155,7 @@ func (g *OnlineGovernor) flush(ctx context.Context) {
 	if len(batch) == 0 {
 		return
 	}
-	r, err := g.API.Exchange(ctx, http.MethodPost, "/api/fw/local/audit-batch", map[string]any{"upstream": g.sess.Upstream.ID, "sessionRef": g.sessionRef, "entries": batch})
+	r, err := g.API.Exchange(ctx, http.MethodPost, "/api/fw/local/audit-batch", map[string]any{"upstream": g.upstreamID(), "sessionRef": g.sessionRef, "entries": batch})
 	if err == nil && r.Status >= 200 && r.Status <= 299 {
 		return
 	}

@@ -302,6 +302,10 @@ func cmdUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		fmt.Fprintln(stderr, "this is a container: its image is immutable. Update by pulling the new image tag or with `helm upgrade`.")
 		return exitFailure
 	}
+	if len(tunnel.UpdateKeys()) == 0 {
+		fmt.Fprintln(stderr, tunnel.ErrNoUpdateKeys.Error()+", so zuano-connector does not update itself. Update it through the package manager or by installing the new release.")
+		return exitFailure
+	}
 	cfg, err := tunnel.LoadConfig(c.config)
 	if err != nil {
 		return fail(stderr, err)

@@ -146,6 +146,17 @@ is signed with an offline key compiled into the binary; the download's size and
 SHA-256 are checked, the old binary is kept as `<exe>.previous`, and a new
 version that does not connect within two minutes is rolled back.
 
+The manifest names its `channel` and an `expires_at`; both are checked, so a
+signed manifest from another channel, or one past its expiry, is not an update.
+
+A build without a compiled-in update key (the published binaries, until the
+release signing key is set) cannot verify a manifest, so it does not update
+itself: `zuano-connector update` says so and exits, and `update.auto` logs
+`update_unavailable` at start. Update those through the package manager or by
+installing the new release. The packaged systemd unit also mounts `/usr/bin`
+read-only (`ProtectSystem=strict`), so a binary swap there needs
+`update.method: package`.
+
 ## Keys
 
 Keys rotate before they expire (a third of their life before); the old key

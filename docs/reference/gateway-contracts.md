@@ -1060,7 +1060,7 @@ called, `net`, `iat`, `exp`, `jti`):
 
 The release host serves `<update.url>/connector/<channel>/manifest.json` and
 `manifest.json.sig` (base64 Ed25519 over the manifest bytes): `{version,
-published_at, min_proto, artifacts: [{os, arch, url, sha256, size}]}` pointing at
+channel, expires_at, published_at, min_proto, artifacts: [{os, arch, url, sha256, size}]}` pointing at
 bare binaries.
 
 Broker connection: `GET <broker>/v1/agent/connect` upgraded to WebSocket with

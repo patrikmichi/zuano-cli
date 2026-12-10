@@ -40,6 +40,10 @@ func (a *Agent) autoUpdateLoop(ctx context.Context) {
 	if a.opts.Executable == "" {
 		return
 	}
+	if a.config().Update.Auto && len(a.updateKeys()) == 0 {
+		a.log.Event("warn", "update_unavailable", map[string]any{"reason": ErrNoUpdateKeys.Error() + ", so update.auto has no effect; update through the package manager"})
+		return
+	}
 	for {
 		jitter := time.Duration(rand.Int64N(int64(30 * time.Minute)))
 		select {

@@ -274,8 +274,9 @@ func TestUpdateCommand(t *testing.T) {
 	binary := []byte("new binary")
 	sum := sha256.Sum256(binary)
 	var srv *httptest.Server
+	expires := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		m := tunnel.UpdateManifest{Version: "2.0.0", MinProto: 1, Artifacts: []tunnel.UpdateArtifact{{OS: runtime.GOOS, Arch: runtime.GOARCH, URL: srv.URL + "/bin", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(binary))}}}
+		m := tunnel.UpdateManifest{Version: "2.0.0", Channel: "stable", ExpiresAt: expires, MinProto: 1, Artifacts: []tunnel.UpdateArtifact{{OS: runtime.GOOS, Arch: runtime.GOARCH, URL: srv.URL + "/bin", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(binary))}}}
 		raw, _ := json.Marshal(m)
 		switch r.URL.Path {
 		case "/connector/stable/manifest.json":
@@ -307,6 +308,13 @@ func TestUpdateCommand(t *testing.T) {
 	if code, _, errOut := runCmd(t, "update", "--check", "--config", cfg); code != 2 || !strings.Contains(errOut, "releases address") {
 		t.Errorf("no url: %d %q", code, errOut)
 	}
+	tunnel.UpdateKeyHex1 = ""
+	t.Setenv("ZUANO_CONNECTOR_RELEASES_URL", srv.URL)
+	if code, _, errOut := runCmd(t, "update", "--check", "--config", cfg); code != 1 || !strings.Contains(errOut, "does not update itself") {
+		t.Errorf("a build without an update key: %d %q", code, errOut)
+	}
+	tunnel.UpdateKeyHex1 = hex.EncodeToString(pub)
+	t.Setenv("ZUANO_CONNECTOR_RELEASES_URL", "")
 	t.Setenv("ZUANO_CONNECTOR_CONTAINER", "1")
 	if code, _, errOut := runCmd(t, "update", "--config", cfg); code != 1 || !strings.Contains(errOut, "immutable") {
 		t.Errorf("container: %d %q", code, errOut)

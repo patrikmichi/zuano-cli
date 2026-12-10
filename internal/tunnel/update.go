@@ -30,6 +30,8 @@ var (
 	UpdateKeyHex2 string
 )
 
+var updateNow = time.Now
+
 // UpdateKeys parses the compiled-in keys.
 func UpdateKeys() []ed25519.PublicKey {
 	var out []ed25519.PublicKey
@@ -52,7 +54,13 @@ type UpdateArtifact struct {
 
 // UpdateManifest lists a release.
 type UpdateManifest struct {
-	Version     string           `json:"version"`
+	Version string `json:"version"`
+	// Channel is the channel this manifest was signed for, and ExpiresAt the
+	// time after which it is no longer an offer: without them a signed manifest
+	// stays valid forever and can be replayed from another channel, or after a
+	// later release withdrew it.
+	Channel     string           `json:"channel"`
+	ExpiresAt   time.Time        `json:"expires_at"`
 	PublishedAt time.Time        `json:"published_at"`
 	MinProto    int              `json:"min_proto"`
 	Artifacts   []UpdateArtifact `json:"artifacts"`
@@ -273,6 +281,15 @@ func CheckUpdate(ctx context.Context, c *http.Client, releasesURL, channel, curr
 	var m UpdateManifest
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return nil, fmt.Errorf("the manifest is not JSON: %w", err)
+	}
+	if m.Channel != channel {
+		return nil, fmt.Errorf("the manifest is for channel %q, not %q", m.Channel, channel)
+	}
+	switch {
+	case m.ExpiresAt.IsZero():
+		return nil, errors.New("the manifest carries no expiry (expires_at)")
+	case !updateNow().Before(m.ExpiresAt):
+		return nil, fmt.Errorf("the manifest expired at %s", m.ExpiresAt.UTC().Format(time.RFC3339))
 	}
 	if m.MinProto > ProtoVersion {
 		return nil, fmt.Errorf("release %s needs protocol %d, which this connector cannot update across", m.Version, m.MinProto)

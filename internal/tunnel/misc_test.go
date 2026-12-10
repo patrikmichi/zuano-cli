@@ -255,7 +255,7 @@ func newManifestServer(t *testing.T, version string) *manifestServer {
 	m.srv = httptest.NewServer(mux)
 	t.Cleanup(m.srv.Close)
 	sum := sha256.Sum256(m.binary)
-	m.manifest = UpdateManifest{Version: version, MinProto: 1, Artifacts: []UpdateArtifact{{OS: runtime.GOOS, Arch: runtime.GOARCH, URL: m.srv.URL + "/artifact", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(m.binary))}}}
+	m.manifest = UpdateManifest{Version: version, Channel: "stable", ExpiresAt: time.Now().Add(30 * 24 * time.Hour), MinProto: 1, Artifacts: []UpdateArtifact{{OS: runtime.GOOS, Arch: runtime.GOARCH, URL: m.srv.URL + "/artifact", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(m.binary))}}}
 	return m
 }
 
@@ -322,6 +322,26 @@ func TestCheckUpdateVerifiesTheManifest(t *testing.T) {
 	if _, err = CheckUpdate(t.Context(), http.DefaultClient, m.srv.URL, "stable", "1.4.2", []ed25519.PublicKey{other}, false); err == nil {
 		t.Error("a manifest signed by an unknown key")
 	}
+	// A manifest is for one channel and for a while: a signed copy of an old one,
+	// or of another channel's, is not an update.
+	m.manifest.Channel = "beta"
+	if _, err = CheckUpdate(t.Context(), http.DefaultClient, m.srv.URL, "stable", "1.4.2", m.keys(), false); err == nil || !strings.Contains(err.Error(), "channel") {
+		t.Errorf("another channel's manifest: %v", err)
+	}
+	m.manifest.Channel = ""
+	if _, err = CheckUpdate(t.Context(), http.DefaultClient, m.srv.URL, "stable", "1.4.2", m.keys(), false); err == nil {
+		t.Error("a manifest without a channel")
+	}
+	m.manifest.Channel = "stable"
+	m.manifest.ExpiresAt = time.Now().Add(-time.Minute)
+	if _, err = CheckUpdate(t.Context(), http.DefaultClient, m.srv.URL, "stable", "1.4.2", m.keys(), false); err == nil || !strings.Contains(err.Error(), "expired") {
+		t.Errorf("an expired manifest: %v", err)
+	}
+	m.manifest.ExpiresAt = time.Time{}
+	if _, err = CheckUpdate(t.Context(), http.DefaultClient, m.srv.URL, "stable", "1.4.2", m.keys(), false); err == nil || !strings.Contains(err.Error(), "expir") {
+		t.Errorf("a manifest that never expires: %v", err)
+	}
+	m.manifest.ExpiresAt = time.Now().Add(30 * 24 * time.Hour)
 	m.manifest.MinProto = 9
 	if _, err = CheckUpdate(t.Context(), http.DefaultClient, m.srv.URL, "stable", "1.4.2", m.keys(), false); err == nil || !strings.Contains(err.Error(), "protocol") {
 		t.Errorf("min_proto: %v", err)

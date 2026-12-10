@@ -165,11 +165,11 @@ func TestConnectorsImportQualityGateAndAgents(t *testing.T) {
 
 func TestCustomConnectorCommands(t *testing.T) {
 	gw := a2aGateway(t, routeFns{
-		"GET /api/v1/connectors/custom":                   jsonReply(200, `{"items":[{"slug":"pets","name":"Pets","version":2,"status":"published","tools":5,"updatedAt":"2026-10-15"}]}`),
-		"GET /api/v1/connectors/custom/pets":              jsonReply(200, `{"connector":{"slug":"pets","name":"Pets","version":2,"status":"published","auth":"api_key","tools":[{"name":"list_pets","risk":"read"}]}}`),
-		"GET /api/v1/connectors/custom/pets/versions":     jsonReply(200, `{"items":[{"version":2,"status":"published","at":"2026-10-15","by":"patrik"},{"version":1,"status":"superseded","at":"2026-10-01"}]}`),
-		"POST /api/v1/connectors/custom/pets/disable":     jsonReply(200, `{}`),
-		"GET /api/v1/connectors/custom/pets/export":       jsonReply(200, `{"slug":"pets","tools":[]}`),
+		"GET /api/v1/connectors/custom":                jsonReply(200, `{"items":[{"slug":"pets","name":"Pets","version":2,"status":"published","tools":5,"updatedAt":"2026-10-15"}]}`),
+		"GET /api/v1/connectors/custom/pets":           jsonReply(200, `{"connector":{"slug":"pets","name":"Pets","version":2,"status":"published","auth":"api_key","tools":[{"name":"list_pets","risk":"read"}]}}`),
+		"GET /api/v1/connectors/custom/pets/versions":  jsonReply(200, `{"items":[{"version":2,"status":"published","at":"2026-10-15","by":"patrik"},{"version":1,"status":"superseded","at":"2026-10-01"}]}`),
+		"POST /api/v1/connectors/custom/pets/disable":  jsonReply(200, `{}`),
+		"GET /api/v1/connectors/custom/pets/export":    jsonReply(200, `{"slug":"pets","tools":[]}`),
 		"GET /api/v1/connectors/drafts":                jsonReply(200, `{"items":[{"id":"drf_7","nextVersion":3}]}`),
 		"POST /api/v1/connectors/drafts/drf_7/publish": jsonReply(200, `{"slug":"pets","version":3}`),
 	})

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/patrikmichi/zuano-cli/internal/signing"
+	"github.com/patrikmichi/zuano-cli/internal/textsafe"
 )
 
 // Reply is a gateway response.
@@ -424,13 +425,52 @@ func (g *OnlineGovernor) generationNow() int {
 // callGateway sends the call. again is true when a new session was opened and
 // the caller has to check everything against it before sending anything.
 func (g *OnlineGovernor) callGateway(ctx context.Context, sess session, pin sessionPin, tool string, args json.RawMessage, canReopen bool) (d Decision, again bool, err error) {
-	body := map[string]any{"tool": tool, "sessionRef": g.sessionRef}
-	if g.Screen == "local" {
-		body["argumentsDigest"] = digestOf(args)
-		body["localFindings"] = []Finding{}
-	} else {
-		body["arguments"] = args
+	digestFirst := g.Screen == "local" || g.Screen == "auto"
+	body, refused := g.callBody(tool, args, digestFirst)
+	if refused != nil {
+		return *refused, false, nil
 	}
+	d, again, err = g.exchangeCall(ctx, sess, pin, body, canReopen)
+	if err == nil && !again && digestFirst && g.Screen == "auto" && needsArguments(d) {
+		full, _ := g.callBody(tool, args, false)
+		return g.exchangeCall(ctx, sess, pin, full, canReopen)
+	}
+	return d, again, err
+}
+
+// callBody is what a call sends. A digest-only body carries the findings of
+// screening the arguments here, or none at all when they could not be
+// screened, since an empty list would claim they were. A finding the gateway
+// would refuse a digest-only call for is refused here instead, by rule name.
+func (g *OnlineGovernor) callBody(tool string, args json.RawMessage, digestOnly bool) (map[string]any, *Decision) {
+	body := map[string]any{"tool": tool, "sessionRef": g.sessionRef, "canApplyRedaction": true}
+	if !digestOnly {
+		body["arguments"] = args
+		return body, nil
+	}
+	body["argumentsDigest"] = digestOf(args)
+	if findings, ok := ScreenArguments(args); ok {
+		if f, bad := aboveMedium(findings); bad {
+			where := ""
+			if f.Path != "" {
+				where = " at " + textsafe.Clean(f.Path)
+			}
+			return nil, &Decision{Kind: "deny", Reason: "denied_by_policy", Message: "the arguments hold " + textsafe.Clean(f.Rule) + where + ", which a call that sends only a digest may not carry"}
+		}
+		body["localFindings"] = findings
+	}
+	return body, nil
+}
+
+// needsArguments is a refusal because a rule has to read the arguments.
+func needsArguments(d Decision) bool {
+	return d.Kind == "deny" && d.Reason == "denied_by_policy" && strings.Contains(d.Message, "without its arguments")
+}
+
+// exchangeCall sends one call body and reads the decision. again is true when a
+// new session was opened and the caller has to check everything against it
+// before sending anything.
+func (g *OnlineGovernor) exchangeCall(ctx context.Context, sess session, pin sessionPin, body map[string]any, canReopen bool) (d Decision, again bool, err error) {
 	r, reopened, err := g.send(ctx, "/api/fw/local/calls", body, false, canReopen)
 	if err == nil && reopened {
 		return Decision{}, true, nil
@@ -456,13 +496,17 @@ func (g *OnlineGovernor) callGateway(ctx context.Context, sess session, pin sess
 		ApprovalID string          `json:"approval_id"`
 		URL        string          `json:"url"`
 		Arguments  json.RawMessage `json:"arguments"`
+		Rules      []string        `json:"rules"`
 	}
 	if err := json.Unmarshal(r.Body, &out); err != nil {
 		return Decision{}, false, errors.New("the gateway's decision could not be read")
 	}
+	if out.Decision == "redact" && !isObject(out.Arguments) {
+		return Decision{Kind: "deny", Reason: "invalid_arguments", Message: "the firewall asked for the arguments to be changed but did not send usable changed arguments, so the call was not made"}, false, nil
+	}
 	switch out.Decision {
 	case "allow", "deny", "pending", "redact":
-		return Decision{Kind: out.Decision, CallID: out.CallID, Reason: out.Reason, Message: out.Message, ApprovalID: out.ApprovalID, URL: out.URL, Arguments: out.Arguments}, false, nil
+		return Decision{Rules: out.Rules, Kind: out.Decision, CallID: out.CallID, Reason: out.Reason, Message: out.Message, ApprovalID: out.ApprovalID, URL: out.URL, Arguments: out.Arguments}, false, nil
 	}
 	return Decision{}, false, fmt.Errorf("the gateway answered %q", out.Decision)
 }
@@ -494,13 +538,14 @@ func (g *OnlineGovernor) Result(ctx context.Context, d Decision, tool string, re
 		Decision string          `json:"decision"`
 		Content  json.RawMessage `json:"content"`
 		Message  string          `json:"message"`
+		Rules    []string        `json:"rules"`
 	}
 	if err := json.Unmarshal(r.Body, &out); err != nil {
 		return ResultDecision{Kind: "withhold", Message: "the gateway's answer could not be read"}, nil
 	}
 	switch out.Decision {
 	case "allow", "redact", "withhold":
-		return ResultDecision{Kind: out.Decision, Content: out.Content, Message: out.Message}, nil
+		return ResultDecision{Kind: out.Decision, Content: out.Content, Message: out.Message, Rules: out.Rules}, nil
 	}
 	return ResultDecision{Kind: "withhold", Message: "the gateway's answer was not understood"}, nil
 }

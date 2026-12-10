@@ -56,6 +56,11 @@ type harness struct {
 
 func newHarness(t *testing.T, gov Governor, st *fakeState) *harness {
 	t.Helper()
+	return newHarnessLogging(t, gov, st, func(string, ...any) {})
+}
+
+func newHarnessLogging(t *testing.T, gov Governor, st *fakeState, logf func(string, ...any)) *harness {
+	t.Helper()
 	agentR, agentW := io.Pipe()
 	outR, outW := io.Pipe()
 	// OS pipes buffer like a real child's stdio; synchronous pipes would
@@ -66,7 +71,7 @@ func newHarness(t *testing.T, gov Governor, st *fakeState) *harness {
 		serveFake(childInR, childOutW, st)
 		_ = childOutW.Close()
 	}()
-	shim := &Shim{Gov: gov, Agent: agentR, Out: outW, Child: childOutR, ChildW: childInW, Logf: func(string, ...any) {}}
+	shim := &Shim{Gov: gov, Agent: agentR, Out: outW, Child: childOutR, ChildW: childInW, Logf: logf}
 	done := make(chan error, 1)
 	go func() {
 		err := shim.Run(context.Background())

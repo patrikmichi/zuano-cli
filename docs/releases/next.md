@@ -155,3 +155,14 @@ changed their flags or their output.
 - `zuano dlp policy versions` follows every page. Lists stop after 50 pages
   and now say so on standard error with the cursor; `--cursor` continues from
   there on every list, and `zuano dlp findings --json` prints that hint too.
+- A call the gateway answers with `redact` runs with the rewritten arguments
+  and never the originals; missing or malformed ones refuse the call. Calls
+  now say `canApplyRedaction: true`, and the rules and fields that were
+  cleaned are named on standard error, never the values.
+- Digest-only calls (`--screen local`) screen the arguments here and send the
+  real findings, not an empty list; a finding above medium is refused here by
+  rule name. New `--screen auto` sends a digest first and the arguments once
+  when the gateway says a rule has to read them.
+- A call the gateway allowed is reported as failed when the tool failed, the
+  agent cancelled it, or the server ended before answering. A cancelled call's
+  late answer is dropped.

@@ -108,8 +108,8 @@ variables, plus the values named by --env-from-keychain.`,
 			if cmd.ArgsLenAtDash() != 0 {
 				return errors.New("put the server command after --, for example: zuano mcp wrap --upstream files -- npx -y @acme/files-mcp")
 			}
-			if screen != "local" && screen != "gateway" {
-				return fmt.Errorf("invalid --screen %q: use local or gateway", screen)
+			if screen != "local" && screen != "gateway" && screen != "auto" {
+				return fmt.Errorf("invalid --screen %q: use gateway, auto or local", screen)
 			}
 			return runMcpWrap(cmd, args, wrapOptions{upstream, screen, gatewayURL, name, offline || Offline(), envKeychain})
 		},
@@ -117,7 +117,7 @@ variables, plus the values named by --env-from-keychain.`,
 	f := cmd.Flags()
 	f.StringVar(&upstream, "upstream", "", "Name of the server in the gateway's firewall (default: the program name)")
 	f.BoolVar(&offline, "offline", false, "Use local pins, firewall.yaml and a local audit log; contact no gateway")
-	f.StringVar(&screen, "screen", "gateway", "gateway sends arguments and results to the gateway for screening; local sends only digests and local findings")
+	f.StringVar(&screen, "screen", "gateway", "gateway sends arguments and results to the gateway for screening; auto sends arguments as a digest with local findings and the arguments themselves only when a rule has to read them; local sends only digests and local findings")
 	f.StringSliceVar(&envKeychain, "env-from-keychain", nil, "Environment variables to read from the system keychain for the server")
 	f.StringVar(&gatewayURL, "gateway-url", "", "Gateway URL (default: $ZUANO_URL, then the config file)")
 	f.StringVar(&name, "name", "", "Name of the local pins (default: --upstream, then the program name)")

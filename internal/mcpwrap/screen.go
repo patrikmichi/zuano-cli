@@ -1,10 +1,13 @@
 package mcpwrap
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/patrikmichi/zuano-cli/internal/redact"
 )
 
 // Severities of a screening finding.
@@ -119,4 +122,63 @@ func ScreenDefinition(def Definition) []Finding {
 	}
 	walk(map[string]any(def), "")
 	return out
+}
+
+// ScreenArguments screens a call's arguments for what a digest-only call
+// cannot let the gateway check: credentials, instructions aimed at a model,
+// invisible characters and encoded blobs. Findings name the rule and the place,
+// never the value. ok is false when the arguments cannot be read, in which case
+// nothing has been screened.
+func ScreenArguments(args json.RawMessage) (findings []Finding, ok bool) {
+	findings = []Finding{}
+	if len(args) == 0 {
+		return findings, true
+	}
+	var v any
+	if json.Unmarshal(args, &v) != nil {
+		return nil, false
+	}
+	var walk func(v any, path string)
+	walk = func(v any, path string) {
+		switch t := v.(type) {
+		case string:
+			findings = append(findings, scanText(t, path, hiddenInstruction, encodedBlob)...)
+			r := redact.New(nil)
+			r.Text(t)
+			if r.Counts()[redact.ClassSecret] > 0 {
+				findings = append(findings, Finding{"secret", SevHigh, path})
+			}
+		case []any:
+			for i, x := range t {
+				walk(x, fmt.Sprintf("%s[%d]", path, i))
+			}
+		case map[string]any:
+			keys := make([]string, 0, len(t))
+			for k := range t {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				child := k
+				if path != "" {
+					child = path + "." + k
+				}
+				walk(t[k], child)
+			}
+		}
+	}
+	walk(v, "")
+	return findings, true
+}
+
+// aboveMedium is the first finding a digest-only call may not carry: the
+// gateway refuses anything worse than medium, and one of a severity it does
+// not know.
+func aboveMedium(fs []Finding) (Finding, bool) {
+	for _, f := range fs {
+		if rank, known := sevRank[f.Severity]; !known || rank > sevRank[SevMedium] {
+			return f, true
+		}
+	}
+	return Finding{}, false
 }

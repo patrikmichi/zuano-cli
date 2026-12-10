@@ -98,13 +98,26 @@ paths, invisible characters, cross-tool references, encoded blobs, very long
 descriptions and parameters that ask for unrelated data. Results are checked
 for instructions aimed at the model. With a gateway, `--screen gateway`
 (default) sends arguments and results to it; `--screen local` sends only
-digests and local findings. A result that cannot be checked is withheld.
+digests and local findings; `--screen auto` sends a call's arguments as a
+digest and local findings, and sends the arguments themselves once only when
+the gateway answers that a rule has to read them. The arguments are screened
+here first (credentials, instructions aimed at the model, invisible
+characters, encoded blobs) and the findings are sent by rule and place, never
+by value; a finding above medium refuses the call here, by rule name, without
+sending the arguments. A result that cannot be checked is withheld.
+
+When the gateway rewrites a call's arguments (redact, mask, tokenize), the
+server runs with the rewritten arguments and never the originals; if the
+rewrite is missing or is not an object, the call is not made. The connector
+names the rules and fields it cleaned on standard error, never the values.
+Every call the gateway allowed is reported once with `error: true` when the
+tool failed, was cancelled, or the server ended before answering.
 
 ## Commands
 
 | Command | |
 |---|---|
-| `zuano mcp wrap [--upstream s] [--offline] [--screen local\|gateway] [--env-from-keychain A,B] -- cmd args` | run a server behind the firewall |
+| `zuano mcp wrap [--upstream s] [--offline] [--screen gateway\|auto\|local] [--env-from-keychain A,B] -- cmd args` | run a server behind the firewall |
 | `zuano mcp pins list\|approve\|reject`, `zuano mcp changes` | offline pins; `list --check` exits 43 when a tool changed |
 | `zuano firewall upstreams list [--status S]`<br>`zuano firewall upstreams show <server>` | servers the gateway knows; a `<server>` is a slug or an id |
 | `zuano firewall upstreams add <slug> --url U \| --package P [--name N] [--auth none\|stored\|per_user] [--tag T]... [--wait]` | add a remote server, or a package the gateway hosts; a package builds as a job (`--wait` follows it). Needs your passkey |

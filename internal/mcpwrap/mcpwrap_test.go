@@ -539,6 +539,14 @@ func serveFake(in io.Reader, out io.Writer, st *fakeState) {
 			if v, ok := p.Arguments["reply"].(string); ok {
 				text = v
 			}
+			if p.Name == "hang" {
+				continue
+			}
+			if p.Name == "toolfail" {
+				res, _ := json.Marshal(map[string]any{"isError": true, "content": []any{map[string]any{"type": "text", "text": "it broke"}}})
+				_ = w.JSON(Message{JSONRPC: "2.0", ID: m.ID, Result: res})
+				continue
+			}
 			if p.Name == "boom" {
 				_ = w.JSON(errorResponse(m.ID, -32000, "boom"))
 				continue

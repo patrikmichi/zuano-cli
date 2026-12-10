@@ -398,6 +398,10 @@ func (g *OnlineGovernor) Call(ctx context.Context, tool string, args json.RawMes
 			p := pin
 			first = &p
 		}
+		scr := g.screenArguments(pin, args)
+		if scr.refusal != nil {
+			return *scr.refusal, nil
+		}
 		d, ok := g.fastRead(ctx, tool, pin, args)
 		if g.generationNow() != gen {
 			if attempt > 0 {
@@ -408,7 +412,7 @@ func (g *OnlineGovernor) Call(ctx context.Context, tool string, args json.RawMes
 		if ok {
 			return d, nil
 		}
-		d, again, err := g.callGateway(ctx, sess, pin, tool, args, attempt == 0)
+		d, again, err := g.callGateway(ctx, sess, pin, tool, args, scr, attempt == 0)
 		if again {
 			continue
 		}
@@ -424,42 +428,58 @@ func (g *OnlineGovernor) generationNow() int {
 
 // callGateway sends the call. again is true when a new session was opened and
 // the caller has to check everything against it before sending anything.
-func (g *OnlineGovernor) callGateway(ctx context.Context, sess session, pin sessionPin, tool string, args json.RawMessage, canReopen bool) (d Decision, again bool, err error) {
-	digestFirst := g.Screen == "local" || g.Screen == "auto"
-	body, refused := g.callBody(tool, args, digestFirst)
-	if refused != nil {
-		return *refused, false, nil
-	}
-	d, again, err = g.exchangeCall(ctx, sess, pin, body, canReopen)
+func (g *OnlineGovernor) callGateway(ctx context.Context, sess session, pin sessionPin, tool string, args json.RawMessage, scr argScreen, canReopen bool) (d Decision, again bool, err error) {
+	digestFirst := g.digestFirst()
+	d, again, err = g.exchangeCall(ctx, sess, pin, g.callBody(tool, args, scr, digestFirst), canReopen)
 	if err == nil && !again && digestFirst && g.Screen == "auto" && needsArguments(d) {
-		full, _ := g.callBody(tool, args, false)
-		return g.exchangeCall(ctx, sess, pin, full, canReopen)
+		return g.exchangeCall(ctx, sess, pin, g.callBody(tool, args, scr, false), canReopen)
 	}
 	return d, again, err
 }
 
+func (g *OnlineGovernor) digestFirst() bool { return g.Screen == "local" || g.Screen == "auto" }
+
+// argScreen is the outcome of screening a call's arguments here. A digest-only
+// call whose arguments hold a finding the gateway would refuse it for is
+// refused here instead, by rule name, whatever path it would have taken.
+type argScreen struct {
+	findings []Finding
+	ok       bool
+	refusal  *Decision
+}
+
+func (g *OnlineGovernor) screenArguments(pin sessionPin, args json.RawMessage) argScreen {
+	if !g.digestFirst() {
+		return argScreen{}
+	}
+	findings, ok := ScreenArguments(args, schemaProperties(pin.Definition))
+	if !ok {
+		return argScreen{}
+	}
+	if f, bad := aboveMedium(findings); bad {
+		where := ""
+		if f.Path != "" {
+			where = " at " + textsafe.Clean(f.Path)
+		}
+		return argScreen{refusal: &Decision{Kind: "deny", Reason: "denied_by_policy", Message: "the arguments hold " + textsafe.Clean(f.Rule) + where + ", which a call that sends only a digest may not carry"}}
+	}
+	return argScreen{findings: findings, ok: true}
+}
+
 // callBody is what a call sends. A digest-only body carries the findings of
-// screening the arguments here, or none at all when they could not be
-// screened, since an empty list would claim they were. A finding the gateway
-// would refuse a digest-only call for is refused here instead, by rule name.
-func (g *OnlineGovernor) callBody(tool string, args json.RawMessage, digestOnly bool) (map[string]any, *Decision) {
+// screening the arguments, or none at all when they could not be screened,
+// since an empty list would claim they were.
+func (g *OnlineGovernor) callBody(tool string, args json.RawMessage, scr argScreen, digestOnly bool) map[string]any {
 	body := map[string]any{"tool": tool, "sessionRef": g.sessionRef, "canApplyRedaction": true}
 	if !digestOnly {
 		body["arguments"] = args
-		return body, nil
+		return body
 	}
 	body["argumentsDigest"] = digestOf(args)
-	if findings, ok := ScreenArguments(args); ok {
-		if f, bad := aboveMedium(findings); bad {
-			where := ""
-			if f.Path != "" {
-				where = " at " + textsafe.Clean(f.Path)
-			}
-			return nil, &Decision{Kind: "deny", Reason: "denied_by_policy", Message: "the arguments hold " + textsafe.Clean(f.Rule) + where + ", which a call that sends only a digest may not carry"}
-		}
-		body["localFindings"] = findings
+	if scr.ok {
+		body["localFindings"] = scr.findings
 	}
-	return body, nil
+	return body
 }
 
 // needsArguments is a refusal because a rule has to read the arguments.
@@ -502,6 +522,10 @@ func (g *OnlineGovernor) exchangeCall(ctx context.Context, sess session, pin ses
 		return Decision{}, false, errors.New("the gateway's decision could not be read")
 	}
 	if out.Decision == "redact" && !isObject(out.Arguments) {
+		// The gateway has decided the call; say it will not run, so its approval is settled.
+		if out.CallID != "" {
+			_, _ = g.API.Exchange(ctx, http.MethodPost, "/api/fw/local/calls/"+out.CallID+"/result", map[string]any{"error": true, "content": json.RawMessage(`{"isError":true,"content":[]}`)})
+		}
 		return Decision{Kind: "deny", Reason: "invalid_arguments", Message: "the firewall asked for the arguments to be changed but did not send usable changed arguments, so the call was not made"}, false, nil
 	}
 	switch out.Decision {

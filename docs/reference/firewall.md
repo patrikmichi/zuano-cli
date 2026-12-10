@@ -103,7 +103,7 @@ digest and local findings, and sends the arguments themselves once only when
 the gateway answers that a rule has to read them. The arguments are screened
 here first (credentials, instructions aimed at the model, invisible
 characters, encoded blobs) and the findings are sent by rule and place, never
-by value; a finding above medium refuses the call here, by rule name, without
+by value, and keys the tool's schema does not declare by a stand-in; a finding above medium refuses the call here, by rule name, without
 sending the arguments. A result that cannot be checked is withheld.
 
 When the gateway rewrites a call's arguments (redact, mask, tokenize), the

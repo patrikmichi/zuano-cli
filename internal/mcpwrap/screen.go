@@ -1,6 +1,9 @@
 package mcpwrap
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -124,12 +127,54 @@ func ScreenDefinition(def Definition) []Finding {
 	return out
 }
 
+// keySalt makes the stand-in for an argument key different on every run, so
+// the stand-in cannot be used to guess the key.
+var keySalt = func() []byte {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return b
+}()
+
+// standIn is what a finding's path says in place of an argument key the
+// pinned tool definition does not name: the key itself may be a credential.
+func standIn(key string) string {
+	h := sha256.Sum256(append(append([]byte{}, keySalt...), key...))
+	return "key~" + hex.EncodeToString(h[:3])
+}
+
+// schemaProperties are the property names a tool definition's input schema
+// declares, at any depth.
+func schemaProperties(def Definition) map[string]bool {
+	names := map[string]bool{}
+	var walk func(v any)
+	walk = func(v any) {
+		switch t := v.(type) {
+		case map[string]any:
+			if props, ok := t["properties"].(map[string]any); ok {
+				for k := range props {
+					names[k] = true
+				}
+			}
+			for _, x := range t {
+				walk(x)
+			}
+		case []any:
+			for _, x := range t {
+				walk(x)
+			}
+		}
+	}
+	walk(def["inputSchema"])
+	return names
+}
+
 // ScreenArguments screens a call's arguments for what a digest-only call
 // cannot let the gateway check: credentials, instructions aimed at a model,
-// invisible characters and encoded blobs. Findings name the rule and the place,
-// never the value. ok is false when the arguments cannot be read, in which case
-// nothing has been screened.
-func ScreenArguments(args json.RawMessage) (findings []Finding, ok bool) {
+// invisible characters and encoded blobs, in values and in keys. Findings name
+// the rule and the place, never a value and never a key the tool's schema does
+// not declare (known). ok is false when the arguments cannot be read, in which
+// case nothing has been screened.
+func ScreenArguments(args json.RawMessage, known map[string]bool) (findings []Finding, ok bool) {
 	findings = []Finding{}
 	if len(args) == 0 {
 		return findings, true
@@ -138,16 +183,19 @@ func ScreenArguments(args json.RawMessage) (findings []Finding, ok bool) {
 	if json.Unmarshal(args, &v) != nil {
 		return nil, false
 	}
+	leaf := func(t, path string) {
+		findings = append(findings, scanText(t, path, hiddenInstruction, encodedBlob)...)
+		r := redact.New(nil)
+		r.Text(t)
+		if r.Counts()[redact.ClassSecret] > 0 {
+			findings = append(findings, Finding{"secret", SevHigh, path})
+		}
+	}
 	var walk func(v any, path string)
 	walk = func(v any, path string) {
 		switch t := v.(type) {
 		case string:
-			findings = append(findings, scanText(t, path, hiddenInstruction, encodedBlob)...)
-			r := redact.New(nil)
-			r.Text(t)
-			if r.Counts()[redact.ClassSecret] > 0 {
-				findings = append(findings, Finding{"secret", SevHigh, path})
-			}
+			leaf(t, path)
 		case []any:
 			for i, x := range t {
 				walk(x, fmt.Sprintf("%s[%d]", path, i))
@@ -159,10 +207,15 @@ func ScreenArguments(args json.RawMessage) (findings []Finding, ok bool) {
 			}
 			sort.Strings(keys)
 			for _, k := range keys {
-				child := k
-				if path != "" {
-					child = path + "." + k
+				name := k
+				if !known[k] {
+					name = standIn(k)
 				}
+				child := name
+				if path != "" {
+					child = path + "." + name
+				}
+				leaf(k, child)
 				walk(t[k], child)
 			}
 		}

@@ -166,3 +166,11 @@ changed their flags or their output.
 - A call the gateway allowed is reported as failed when the tool failed, the
   agent cancelled it, or the server ended before answering. A cancelled call's
   late answer is dropped.
+- `--screen local` and `auto` screen a call's arguments before anything else,
+  fast reads included. Findings name an argument key only when the tool's
+  schema declares it; other keys appear as a short salted stand-in, in what is
+  sent and in what is printed, and keys are screened as values too.
+- A cancel reaches the server before the failure is reported to the gateway,
+  which happens in the background. When the server ends, new calls are no
+  longer taken, decisions already asked for are waited for (up to 10 s), and
+  every allowed call is reported as failed once (up to 5 s).

@@ -232,7 +232,7 @@ func TestHTTPExecRefusesAddressesOutsideTheTarget(t *testing.T) {
 	if e := get(listed); e == nil || e.Code == "address_not_allowed" {
 		t.Errorf("a listed metadata address must be tried: %v", e)
 	}
-	for _, ip := range []string{"[fd00:ec2::254]", "100.100.100.200", "[fe80::1]", "0.0.0.0"} {
+	for _, ip := range []string{"[fd00:ec2::254]", "100.100.100.200", "168.63.129.16", "[fe80::1]", "0.0.0.0"} {
 		if e := get(httpTarget("http://"+ip+":"+itoa(port), nil)); e == nil || e.Code != "address_not_allowed" {
 			t.Errorf("%s: %v", ip, e)
 		}
@@ -627,5 +627,51 @@ func TestMCPHTTPForwardsTheCheckedBodyNotTheRawBytes(t *testing.T) {
 	}
 	if got != "" {
 		t.Errorf("the target received %s", got)
+	}
+}
+
+// The operator's method and path allowlist is judged on the request line. A
+// header or query the upstream reads as a different method or path would walk
+// around it, so the agent does not pass them on.
+func TestHTTPExecDropsOverridesTheUpstreamWouldReadAsAnotherRequest(t *testing.T) {
+	var seen http.Header
+	var seenQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen, seenQuery = r.Header.Clone(), r.URL.RawQuery
+	}))
+	defer srv.Close()
+	x := NewHTTPExecutor()
+	defer x.Close()
+	drop := []string{"X-HTTP-Method-Override", "X-HTTP-Method", "X-Method-Override", "X-Original-URL", "X-Rewrite-URL", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded", "X-Real-IP"}
+	headers := map[string][]string{"X-Keep": {"k"}}
+	for _, h := range drop {
+		headers[strings.ToLower(h)] = []string{"DELETE"}
+	}
+	res, err := do(t, x, httpTarget(srv.URL, nil), RequestHeader{Method: "GET", Path: "/health", Headers: headers}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readAll(t, res)
+	for _, h := range drop {
+		if seen.Get(h) != "" {
+			t.Errorf("%s reached the upstream", h)
+		}
+	}
+	if seen.Get("X-Keep") != "k" {
+		t.Errorf("an ordinary header was lost: %v", seen)
+	}
+
+	for _, q := range []string{"_method=DELETE", "x=1&_METHOD=PUT", "%5Fmethod=DELETE", "_http_method=DELETE", "http_method=DELETE", "X-HTTP-Method-Override=DELETE", "_method"} {
+		if _, err := do(t, x, httpTarget(srv.URL, nil), RequestHeader{Method: "GET", Path: "/health", Query: q}, nil); err == nil || err.Code != "query_not_allowed" {
+			t.Errorf("query %q: %v", q, err)
+		}
+	}
+	res, err = do(t, x, httpTarget(srv.URL, func(tg *Target) { tg.AllowMethodOverride = true }), RequestHeader{Method: "GET", Path: "/health", Query: "_method=PUT&a=1"}, nil)
+	if err != nil {
+		t.Fatalf("a target that opts in: %v", err)
+	}
+	readAll(t, res)
+	if seenQuery != "_method=PUT&a=1" {
+		t.Errorf("query = %q", seenQuery)
 	}
 }

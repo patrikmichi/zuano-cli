@@ -109,6 +109,10 @@ type Target struct {
 	Timeout       Duration `yaml:"timeout"`
 	AllowLoopback bool     `yaml:"allow_loopback"`
 	AllowInsecure bool     `yaml:"allow_insecure"`
+	// AllowMethodOverride lets a query such as _method=PUT through, for an
+	// upstream that really is built around it. By default the agent refuses it,
+	// because it would change the request after the method allowlist judged it.
+	AllowMethodOverride bool `yaml:"allow_method_override"`
 
 	// publicOnly limits the dialer to public addresses; set only for the file
 	// store, never read from the config file.
@@ -418,6 +422,27 @@ func (c *Config) applyDefaults() {
 			t.Methods[j] = strings.ToUpper(m)
 		}
 	}
+}
+
+// Warnings are the things in a valid config that weaken what it was written to
+// protect. They never stop the agent: a config that worked yesterday keeps
+// working, and says so every time it is read.
+func (c *Config) Warnings() []string {
+	var w []string
+	for _, t := range c.Targets {
+		if t.Kind == KindMCPHTTP || t.Kind == KindMCPStdio {
+			if len(t.MCP.Tools) == 0 {
+				w = append(w, fmt.Sprintf("target %s: mcp.tools is empty, so the gateway may call every tool the server has; list the tools it may call", t.Name))
+			}
+		}
+		if t.Credentials == nil || t.AllowInsecure {
+			continue
+		}
+		if u, err := url.Parse(t.URL); err == nil && u.Scheme == "http" && !isLoopbackURL(u) {
+			w = append(w, fmt.Sprintf("target %s: the credentials are sent over plain http://, where anyone on the path can read them; use https:// or set allow_insecure: true to accept this", t.Name))
+		}
+	}
+	return w
 }
 
 // DefaultStateDir is where identity and the control socket live.

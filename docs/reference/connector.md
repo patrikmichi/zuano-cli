@@ -89,7 +89,8 @@ never sends a host, address or port.
 | `cidrs` | every resolved address must be inside these |
 | `methods`, `paths` | allowed HTTP methods and path patterns (`**` crosses segments, `*` does not) |
 | `timeout` | per request, at most 300s |
-| `allow_loopback`, `allow_insecure` | opt in to loopback addresses and to skipping certificate checks |
+| `allow_loopback`, `allow_insecure` | opt in to loopback addresses, to skipping certificate checks and to sending `credentials` over plain `http://` (to a non-loopback host the agent logs a warning at every start and reload until it is `https://` or this is set) |
+| `allow_method_override` | lets a query such as `_method=PUT` through. Without it such a query is refused (`query_not_allowed`), and the headers `X-HTTP-Method-Override`, `X-HTTP-Method`, `X-Method-Override`, `X-Original-URL`, `X-Rewrite-URL`, `Forwarded`, `X-Real-IP` and `X-Forwarded-*` are never passed on, because they change the request after the method and path allowlist judged it |
 | `tls` | `ca_file`, `server_name`, `client_cert`, `client_key` (mTLS), `insecure_skip_verify` (needs `allow_insecure`) |
 | `follow_same_origin_redirects` | otherwise a 3xx is returned as it is; cross-origin redirects are never followed |
 | `strip_request_headers`, `strip_response_headers` | removed before sending and before returning |

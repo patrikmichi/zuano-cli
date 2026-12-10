@@ -166,8 +166,15 @@ func NewAgent(o AgentOptions) (*Agent, error) {
 		log.Event("warn", "replay_state_ignored", map[string]any{"error": err.Error()})
 	}
 	a.cfgPtr.Store(cfg)
+	a.logConfigWarnings(cfg)
 	a.noteConfigFile()
 	return a, nil
+}
+
+func (a *Agent) logConfigWarnings(cfg *Config) {
+	for _, w := range cfg.Warnings() {
+		a.log.Event("warn", "config_warning", map[string]any{"warning": w})
+	}
 }
 
 func defaultBackoff(attempt int) time.Duration {
@@ -293,6 +300,7 @@ func (a *Agent) reload() {
 	}
 	old := a.config()
 	a.cfgPtr.Store(cfg)
+	a.logConfigWarnings(cfg)
 	a.supMu.Lock()
 	for name, s := range a.stdio {
 		nt, ok := cfg.Target(name)

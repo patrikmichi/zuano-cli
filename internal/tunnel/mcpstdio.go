@@ -14,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/patrikmichi/zuano-cli/internal/signing"
 )
 
 // Version is the connector's version, set at build time.
@@ -352,6 +354,13 @@ func (s *StdioSupervisor) roundTrip(ctx context.Context, p *stdioProc, msg map[s
 // and restored on the way back; initialize is answered from the session the
 // agent opened itself. A notification is dropped.
 func (s *StdioSupervisor) Call(ctx context.Context, req []byte, maxBytes int64) ([]byte, *ExecError) {
+	// The same strict reading CheckMCPBody applies: what this reads as the
+	// method is what the allowlist saw. A caller that skipped the check is
+	// still refused an ambiguous message.
+	_, req, err := signing.Unambiguous(req)
+	if err != nil {
+		return nil, refuse("mcp_method_not_allowed", "the body is not an unambiguous JSON-RPC object")
+	}
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(req, &m); err != nil {
 		return nil, refuse("mcp_method_not_allowed", "the body is not a JSON-RPC object")

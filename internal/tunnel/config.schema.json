@@ -72,6 +72,7 @@
         "timeout": { "$ref": "#/$defs/duration" },
         "allow_loopback": { "type": "boolean" },
         "allow_insecure": { "type": "boolean" },
+        "allow_method_override": { "type": "boolean" },
         "tls": {
           "type": "object",
           "additionalProperties": false,

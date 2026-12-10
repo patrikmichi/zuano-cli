@@ -54,7 +54,7 @@ type Resolver interface {
 // blockedRanges are never reachable unless a target lists them explicitly:
 // cloud metadata, link-local and similar.
 var blockedRanges = mustPrefixes(
-	"169.254.0.0/16", "fe80::/10", "fd00:ec2::254/128", "100.100.100.200/32", "192.0.0.192/32", "0.0.0.0/8", "::/128",
+	"169.254.0.0/16", "fe80::/10", "fd00:ec2::254/128", "100.100.100.200/32", "192.0.0.192/32", "168.63.129.16/32", "0.0.0.0/8", "::/128",
 )
 
 // sharedAddressSpace is the carrier-grade NAT range, which IsPrivate omits.
@@ -72,6 +72,34 @@ var hopByHop = map[string]bool{
 	"Connection": true, "Keep-Alive": true, "Proxy-Authenticate": true, "Proxy-Authorization": true,
 	"Te": true, "Trailer": true, "Trailers": true, "Transfer-Encoding": true, "Upgrade": true,
 	"Proxy-Connection": true, "Host": true, "Content-Length": true,
+}
+
+// rewriteHeaders make an upstream act on a method, path or client address other
+// than the ones the allowlist judged, so a gateway cannot supply them.
+var rewriteHeaders = map[string]bool{
+	"X-Http-Method-Override": true, "X-Http-Method": true, "X-Method-Override": true,
+	"X-Original-Url": true, "X-Rewrite-Url": true, "Forwarded": true, "X-Real-Ip": true,
+}
+
+func isRewriteHeader(canonical string) bool {
+	return rewriteHeaders[canonical] || strings.HasPrefix(canonical, "X-Forwarded-")
+}
+
+// methodOverrideQuery reports a query that names a method override
+// (_method=PUT and kin), looking at names the way a server would: decoded and
+// without case, leading underscores or separators.
+func methodOverrideQuery(raw string) bool {
+	for _, part := range strings.Split(raw, "&") {
+		name, _, _ := strings.Cut(part, "=")
+		if dec, err := url.QueryUnescape(name); err == nil {
+			name = dec
+		}
+		name = strings.NewReplacer("-", "", "_", "").Replace(strings.ToLower(name))
+		if name == "method" || name == "httpmethod" || name == "xhttpmethodoverride" || name == "methodoverride" {
+			return true
+		}
+	}
+	return false
 }
 
 type targetKey struct{}
@@ -446,6 +474,9 @@ func (x *HTTPExecutor) Do(ctx context.Context, t Target, h RequestHeader, body i
 	if err != nil {
 		return nil, refuse("target_unknown", "the target's url is not valid")
 	}
+	if !t.AllowMethodOverride && methodOverrideQuery(h.Query) {
+		return nil, refuse("query_not_allowed", "the query names a method override; set allow_method_override on the target if the service needs it")
+	}
 	full := strings.TrimRight(base.Path, "/") + rel
 	if t.Kind == KindMCPHTTP {
 		full = base.Path
@@ -459,7 +490,7 @@ func (x *HTTPExecutor) Do(ctx context.Context, t Target, h RequestHeader, body i
 	}
 	for k, vs := range h.Headers {
 		ck := http.CanonicalHeaderKey(k)
-		if hopByHop[ck] || strip[ck] {
+		if hopByHop[ck] || strip[ck] || isRewriteHeader(ck) {
 			continue
 		}
 		hdr[ck] = append([]string(nil), vs...)

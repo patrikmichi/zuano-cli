@@ -290,3 +290,16 @@ func TestDefaultStartCommandRefusesUnavailableIdentity(t *testing.T) {
 	}
 	_ = exec.Command
 }
+
+func TestStdioCallRefusesAnAmbiguousMessageEvenWithoutTheCheck(t *testing.T) {
+	s := &StdioSupervisor{Target: Target{Name: "hr", Kind: KindMCPStdio}}
+	for name, body := range map[string]string{
+		"case variant of method": `{"jsonrpc":"2.0","id":1,"METHOD":"ping","method":"tools/call","params":{"name":"payroll_export"}}`,
+		"duplicate method":       `{"jsonrpc":"2.0","id":1,"method":"ping","method":"tools/call"}`,
+		"duplicate id":           `{"jsonrpc":"2.0","id":1,"id":2,"method":"ping"}`,
+	} {
+		if _, xerr := s.Call(context.Background(), []byte(body), 0); xerr == nil || xerr.Code != "mcp_method_not_allowed" {
+			t.Errorf("%s: %+v", name, xerr)
+		}
+	}
+}

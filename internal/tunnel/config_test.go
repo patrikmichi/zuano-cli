@@ -247,3 +247,29 @@ func TestUpdateWindow(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigWarnsAboutWhatWeakensATarget(t *testing.T) {
+	cfg, err := ParseConfig([]byte(`version: 1
+network: net_1
+targets:
+  - {name: plain, kind: http, url: "http://erp.internal", methods: [GET], paths: ["/**"], credentials: {bearer: tok}}
+  - {name: local, kind: http, url: "http://127.0.0.1:8080", methods: [GET], paths: ["/**"], credentials: {bearer: tok}}
+  - {name: opted, kind: http, url: "http://erp2.internal", methods: [GET], paths: ["/**"], allow_insecure: true, credentials: {bearer: tok}}
+  - {name: all, kind: mcp_http, url: "https://mcp.internal"}
+  - {name: some, kind: mcp_http, url: "https://mcp2.internal", mcp: {tools: [lookup]}}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := strings.Join(cfg.Warnings(), "\n")
+	for _, want := range []string{"target plain: the credentials are sent over plain http://", "target all: mcp.tools is empty"} {
+		if !strings.Contains(w, want) {
+			t.Errorf("missing %q in\n%s", want, w)
+		}
+	}
+	for _, not := range []string{"target local", "target opted", "target some"} {
+		if strings.Contains(w, not) {
+			t.Errorf("unexpected %q in\n%s", not, w)
+		}
+	}
+}

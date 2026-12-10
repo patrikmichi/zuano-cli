@@ -31,6 +31,9 @@ const (
 	httpBodyLimit = 8 << 20
 	responseChunk = 32 << 10
 	initialWindow = 1 << 20
+	// maxWindow bounds the credit a peer can bank for one stream, so credit
+	// can neither overflow nor let a stream send without waiting.
+	maxWindow = 16 << 20
 )
 
 // window is the credit the peer has granted for DATA frames of one stream.
@@ -49,8 +52,11 @@ func newWindow(n int64) *window {
 }
 
 func (w *window) add(n int64) {
+	if n <= 0 {
+		return
+	}
 	w.mu.Lock()
-	w.n += n
+	w.n = min(w.n+min(n, maxWindow), maxWindow)
 	w.mu.Unlock()
 	w.cond.Broadcast()
 }
@@ -96,6 +102,7 @@ type exchange struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	win     *window
+	overran atomic.Bool
 	started time.Time
 
 	req      *Request
@@ -164,6 +171,9 @@ func isSecurityCode(code string) bool {
 func (ex *exchange) run(open Frame) {
 	defer ex.finish()
 	e := ex.handle(open)
+	if ex.overran.Load() {
+		e = &ExecError{Code: "stream_overrun", Msg: "frames arrived faster than the stream read them"}
+	}
 	outcome := "ok"
 	if e != nil {
 		ex.sendError(e)

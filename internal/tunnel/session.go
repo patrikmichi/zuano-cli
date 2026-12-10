@@ -372,9 +372,15 @@ func (s *session) route(f Frame) {
 	if ex == nil {
 		return
 	}
+	// Every stream's frames come through the one loop that calls this, so it
+	// never waits: a stream that has stopped reading is ended instead of
+	// holding up all the others.
 	select {
 	case ex.in <- f:
 	case <-ex.ctx.Done():
+	default:
+		ex.overran.Store(true)
+		ex.cancel()
 	}
 }
 

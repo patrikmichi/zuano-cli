@@ -13,7 +13,7 @@ sent and `--gateway-url` names the gateway.
 
 | Command | |
 |---|---|
-| `zuano networks list` | networks with their health, agents online and bindings |
+| `zuano networks list [--cursor C]` | networks with their health, agents online and bindings |
 | `zuano networks show <name>` | one network's status and settings |
 | `zuano networks create <name> [--description D] [--data-class C]` | create a network; needs the private-networking add-on |
 | `zuano networks delete <name> [--yes]` | delete it; its bindings are removed and its agents revoked |

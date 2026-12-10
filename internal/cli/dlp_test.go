@@ -323,3 +323,26 @@ func TestDLPListsReadTheItemsShape(t *testing.T) {
 		t.Errorf("findings: %q %v", out, err)
 	}
 }
+
+func TestDLPPolicyVersionsFollowTheCursor(t *testing.T) {
+	packGateway(t, routeMap{
+		"GET /api/admin/dlp/policy/versions": func(_ *packServer, w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("cursor") == "c2" {
+				_, _ = io.WriteString(w, `{"items":[{"version":3,"createdBy":"bob@example.com","createdAt":"2026-10-01","source":"ui","active":false}],"next_cursor":null}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"items":[{"version":5,"createdBy":"ann@example.com","createdAt":"2026-10-15","source":"api","active":true}],"next_cursor":"c2"}`)
+		},
+	})
+	out, err := runCommand(t, DLPCmd(), "policy", "versions")
+	if err != nil || !strings.Contains(out, "ann@example.com") || !strings.Contains(out, "bob@example.com") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}
+
+func TestDLPFindingsJSONSaysOnStandardErrorThatMoreFollow(t *testing.T) {
+	packGateway(t, routeMap{"GET /api/admin/dlp/findings": jsonReply(200, `{"items":[],"next_cursor":"c9"}`)})
+	if out, err := runCommand(t, DLPCmd(), "findings", "--json"); err != nil || !strings.Contains(out, "More findings follow; continue with --cursor c9") {
+		t.Errorf("%v %q", err, out)
+	}
+}

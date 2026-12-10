@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -578,5 +580,32 @@ func TestComplianceListsReadItemsAcrossPagesAndTheOlderShape(t *testing.T) {
 	}
 	if _, err := runCommand(t, ComplianceCmd(), "incidents", "list"); err == nil || !strings.Contains(err.Error(), "Compliance is not enabled") {
 		t.Errorf("refusal: %v", err)
+	}
+}
+
+// A walk that reaches the page limit says so on standard error and names the
+// cursor to continue with.
+func TestListsPastThePageLimitSayTheyAreCutShortAndContinueWithCursor(t *testing.T) {
+	var cursors []string
+	complianceGateway(t, routeMap{
+		"GET /api/compliance/exports": func(_ *packServer, w http.ResponseWriter, r *http.Request) {
+			c := r.URL.Query().Get("cursor")
+			cursors = append(cursors, c)
+			n := len(cursors)
+			_, _ = io.WriteString(w, fmt.Sprintf(`{"items":[{"id":"exp_%d","pack":"soc2","status":"ready"}],"next_cursor":"c%d"}`, n, n+1))
+		},
+	})
+	combined, err := runCommand(t, ComplianceCmd(), "exports", "list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr := bytes.NewBufferString(combined)
+	want := fmt.Sprintf("continue with --cursor c%d", maxListPages+1)
+	if len(cursors) != maxListPages || !strings.Contains(stderr.String(), "cut short") || !strings.Contains(stderr.String(), want) {
+		t.Errorf("%d pages, stderr %q", len(cursors), stderr.String())
+	}
+	cursors = nil
+	if _, err := runCommand(t, ComplianceCmd(), "exports", "list", "--cursor", "c7"); err != nil || cursors[0] != "c7" {
+		t.Errorf("--cursor not sent: %v %v", err, cursors)
 	}
 }

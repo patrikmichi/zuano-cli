@@ -57,8 +57,8 @@ func (g *OnlineGovernor) snapshotFor(ctx context.Context) *policySnapshot {
 		return g.snap
 	}
 	g.snap = nil
-	r, _, err := g.send(ctx, "/api/fw/local/snapshot", map[string]any{}, true, true)
-	if err != nil || r.Status < 200 || r.Status > 299 {
+	r, reopened, err := g.send(ctx, "/api/fw/local/snapshot", map[string]any{}, false, true)
+	if err != nil || reopened || r.Status < 200 || r.Status > 299 {
 		return nil
 	}
 	if g.Verify != nil && g.Verify(r, PurposeSnapshot) != nil {

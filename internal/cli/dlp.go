@@ -247,6 +247,7 @@ strict mode, or when it loosens anything, that needs a passkey confirmation.`,
 
 func dlpPolicyVersionsCmd() *cobra.Command {
 	var f approvalFlags
+	var cursor string
 	cmd := &cobra.Command{
 		Use:   "versions",
 		Short: "List the DLP policy versions, newest first",
@@ -256,11 +257,15 @@ func dlpPolicyVersionsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			doc := listPage[dlpVersion]{legacyItems: "versions"}
-			raw, err := gatewayJSON(cmd.Context(), c, http.MethodGet, "/api/admin/dlp/policy/versions", nil, &doc)
+			path := "/api/admin/dlp/policy/versions"
+			if cursor != "" {
+				path += "?cursor=" + url.QueryEscape(cursor)
+			}
+			raw, rows, more, err := listAllPages(cmd.Context(), c, path, "versions")
 			if err != nil {
 				return err
 			}
+			warnCutShort(cmd, more)
 			out := cmd.OutOrStdout()
 			if f.jsonOut {
 				printRaw(out, raw)
@@ -268,17 +273,18 @@ func dlpPolicyVersionsCmd() *cobra.Command {
 			}
 			tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 			fmt.Fprintln(tw, "VERSION\tAT\tBY\tSOURCE\tACTIVE")
-			for _, v := range doc.Items {
+			for _, v := range rows {
 				active := ""
-				if v.Active {
+				if b, _ := v["active"].(bool); b {
 					active = "yes"
 				}
-				fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", v.Version, textsafe.Clean(v.CreatedAt), orDash(textsafe.Clean(v.CreatedBy)), orDash(textsafe.Clean(v.Source)), orDash(active))
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", fieldText(v, "version"), fieldText(v, "createdAt"), orDash(fieldText(v, "createdBy")), orDash(fieldText(v, "source")), orDash(active))
 			}
 			return tw.Flush()
 		},
 	}
 	f.bind(cmd, "Print the response body unchanged")
+	cmd.Flags().StringVar(&cursor, "cursor", "", "Start after this cursor, to continue a list that stopped at the page limit")
 	return cmd
 }
 
@@ -409,6 +415,9 @@ func dlpFindingsCmd() *cobra.Command {
 			out := cmd.OutOrStdout()
 			if f.jsonOut {
 				printRaw(out, raw)
+				if doc.NextCursor != "" {
+					fmt.Fprintf(cmd.ErrOrStderr(), "More findings follow; continue with --cursor %s\n", textsafe.Clean(doc.NextCursor))
+				}
 				return nil
 			}
 			if len(doc.Items) == 0 {
@@ -445,14 +454,6 @@ func dlpFindingsCmd() *cobra.Command {
 	fl.StringVar(&service, "service", "", "Only this service")
 	fl.StringVar(&cursor, "cursor", "", "Continue after this cursor")
 	return cmd
-}
-
-type dlpVersion struct {
-	Version   int    `json:"version"`
-	CreatedAt string `json:"createdAt"`
-	CreatedBy string `json:"createdBy"`
-	Source    string `json:"source"`
-	Active    bool   `json:"active"`
 }
 
 type dlpFinding struct {

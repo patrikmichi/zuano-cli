@@ -91,6 +91,7 @@ func printObject(out io.Writer, obj map[string]any) {
 func listCommand(use, short, path, key, empty string, cols []column, extra func(*cobra.Command) func() string) *cobra.Command {
 	var f approvalFlags
 	var query func() string
+	var cursor string
 	cmd := &cobra.Command{
 		Use:   use,
 		Short: short,
@@ -104,10 +105,14 @@ func listCommand(use, short, path, key, empty string, cols []column, extra func(
 			if query != nil {
 				p += query()
 			}
-			raw, rows, err := listAllPages(cmd.Context(), c, p, key)
+			if cursor != "" {
+				p += querySep(p) + "cursor=" + url.QueryEscape(cursor)
+			}
+			raw, rows, more, err := listAllPages(cmd.Context(), c, p, key)
 			if err != nil {
 				return err
 			}
+			warnCutShort(cmd, more)
 			out := cmd.OutOrStdout()
 			if f.jsonOut {
 				printRaw(out, raw)
@@ -122,10 +127,26 @@ func listCommand(use, short, path, key, empty string, cols []column, extra func(
 		},
 	}
 	f.bind(cmd, "Print the response body unchanged")
+	cmd.Flags().StringVar(&cursor, "cursor", "", "Start after this cursor, to continue a list that stopped at the page limit")
 	if extra != nil {
 		query = extra(cmd)
 	}
 	return cmd
+}
+
+func querySep(path string) string {
+	if strings.Contains(path, "?") {
+		return "&"
+	}
+	return "?"
+}
+
+// warnCutShort says on standard error that a list stopped at the page limit,
+// and how to go on. The table or JSON on standard output is complete up to there.
+func warnCutShort(cmd *cobra.Command, more string) {
+	if more != "" {
+		fmt.Fprintf(cmd.ErrOrStderr(), "The list is cut short after %d pages; continue with --cursor %s\n", maxListPages, textsafe.Clean(more))
+	}
 }
 
 // maxListPages bounds how many pages a list command follows.
@@ -136,7 +157,7 @@ const maxListPages = 50
 // what it lists (legacyKey). raw is what --json prints: the answer itself for
 // one page, and for several one document {items, next_cursor} holding every
 // row, with the cursor set only if the page limit stopped the walk.
-func listAllPages(ctx context.Context, c *client.Client, path, legacyKey string) (raw []byte, rows []map[string]any, err error) {
+func listAllPages(ctx context.Context, c *client.Client, path, legacyKey string) (raw []byte, rows []map[string]any, more string, err error) {
 	seen := map[string]bool{}
 	target := path
 	pages, last := 1, ""
@@ -144,7 +165,7 @@ func listAllPages(ctx context.Context, c *client.Client, path, legacyKey string)
 		var doc map[string]json.RawMessage
 		body, err := gatewayJSON(ctx, c, http.MethodGet, target, nil, &doc)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, "", err
 		}
 		if raw == nil {
 			raw = body
@@ -164,18 +185,14 @@ func listAllPages(ctx context.Context, c *client.Client, path, legacyKey string)
 			}
 		}
 		if next == "" || seen[next] {
-			return joinedPages(raw, rows, pages, ""), rows, nil
+			return joinedPages(raw, rows, pages, ""), rows, "", nil
 		}
 		seen[next] = true
-		sep := "?"
-		if strings.Contains(path, "?") {
-			sep = "&"
-		}
-		target = path + sep + "cursor=" + url.QueryEscape(next)
+		target = path + querySep(path) + "cursor=" + url.QueryEscape(next)
 		pages = page + 2
 		last = next
 	}
-	return joinedPages(raw, rows, pages, last), rows, nil
+	return joinedPages(raw, rows, pages, last), rows, last, nil
 }
 
 // joinedPages is the first page's answer when it was the only one, and one

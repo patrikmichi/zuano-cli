@@ -217,3 +217,125 @@ func TestASessionIsReopenedBeforeItsDayIsOut(t *testing.T) {
 		t.Errorf("%d sessions, last call %v", sessions.Load(), calls)
 	}
 }
+
+// A call decided against one session is not sent on another until every local
+// check has been made again against the new one.
+func TestNothingRunsOnANewSessionThatNoLongerAllowsIt(t *testing.T) {
+	read, other := def("read", "Reads"), def("other", "Other")
+	changedRead := def("read", "Reads, now with a different description")
+	for name, tc := range map[string]struct {
+		next   func() map[string]any
+		reason string
+	}{
+		"the tool is gone from the new pins": {func() map[string]any { return sessionWithID("fws_2", "active", pinFor(other, "read")) }, "tool_not_pinned"},
+		"the tool is now denied": {func() map[string]any {
+			d := sessionWithID("fws_2", "active", pinFor(read, "read"))
+			d["settings"].(map[string]any)["denyTools"] = []string{"read"}
+			return d
+		}, "tool_not_pinned"},
+		"the definition behind the pin moved": {func() map[string]any { return sessionWithID("fws_2", "active", pinFor(changedRead, "read")) }, "tool_changed"},
+	} {
+		var sessions, calls atomic.Int32
+		api := &fakeAPI{routes: apiRoutes{
+			"POST /api/fw/local/session": func(map[string]any) (int, any) {
+				if sessions.Add(1) == 1 {
+					return 200, sessionWithID("fws_1", "active", pinFor(read, "read"))
+				}
+				return 200, tc.next()
+			},
+			"POST /api/fw/local/calls": func(b map[string]any) (int, any) {
+				calls.Add(1)
+				return conflict("package_changed")
+			},
+		}}
+		g := newOnline(api)
+		if err := g.Start(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		d, err := g.Call(context.Background(), "read", json.RawMessage(`{}`))
+		if err != nil || d.Kind != "deny" || d.Reason != tc.reason || calls.Load() != 1 {
+			t.Errorf("%s: %+v %v after %d calls", name, d, err, calls.Load())
+		}
+	}
+}
+
+func TestNothingRunsOnANewSessionThatIsPendingOrQuarantined(t *testing.T) {
+	read := def("read", "Reads")
+	for _, status := range []string{"pending", "quarantined"} {
+		var sessions, calls atomic.Int32
+		api := &fakeAPI{routes: apiRoutes{
+			"POST /api/fw/local/session": func(map[string]any) (int, any) {
+				if sessions.Add(1) == 1 {
+					return 200, sessionWithID("fws_1", "active", pinFor(read, "read"))
+				}
+				return 200, sessionWithID("fws_2", status, pinFor(read, "read"))
+			},
+			"POST /api/fw/local/calls": func(map[string]any) (int, any) { calls.Add(1); return conflict("package_changed") },
+		}}
+		g := newOnline(api)
+		if err := g.Start(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		d, _ := g.Call(context.Background(), "read", json.RawMessage(`{}`))
+		if d.Kind == "allow" || calls.Load() != 1 {
+			t.Errorf("%s: %+v after %d calls", status, d, calls.Load())
+		}
+	}
+}
+
+func TestTheDayLongReopenAlsoChecksTheNewSessionBeforeTheCall(t *testing.T) {
+	read, other := def("read", "Reads"), def("other", "Other")
+	now := time.Now()
+	var sessions, calls atomic.Int32
+	api := &fakeAPI{routes: apiRoutes{
+		"POST /api/fw/local/session": func(map[string]any) (int, any) {
+			if sessions.Add(1) == 1 {
+				return 200, sessionWithID("fws_1", "active", pinFor(read, "read"))
+			}
+			return 200, sessionWithID("fws_2", "active", pinFor(other, "read"))
+		},
+		"POST /api/fw/local/calls": func(map[string]any) (int, any) {
+			calls.Add(1)
+			return 200, map[string]any{"decision": "allow", "callId": "c"}
+		},
+	}}
+	g := newOnline(api)
+	g.Now = func() time.Time { return now }
+	if err := g.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(25 * time.Hour)
+	d, _ := g.Call(context.Background(), "read", json.RawMessage(`{}`))
+	if d.Kind != "deny" || calls.Load() != 0 {
+		t.Errorf("%+v after %d calls", d, calls.Load())
+	}
+}
+
+func TestAFastReadDoesNotSurviveANewSessionThatDropsTheTool(t *testing.T) {
+	read, other := def("read", "Reads"), def("other", "Other")
+	var sessions, calls atomic.Int32
+	api := &fakeAPI{routes: apiRoutes{
+		"POST /api/fw/local/session": func(map[string]any) (int, any) {
+			doc := sessionWithID("fws_1", "active", pinFor(read, "read"))
+			if sessions.Add(1) > 1 {
+				doc = sessionWithID("fws_2", "active", pinFor(other, "read"))
+			}
+			doc["settings"].(map[string]any)["fastReads"] = true
+			return 200, doc
+		},
+		"POST /api/fw/local/snapshot": func(map[string]any) (int, any) { return conflict("package_changed") },
+		"POST /api/fw/local/calls": func(map[string]any) (int, any) {
+			calls.Add(1)
+			return 200, map[string]any{"decision": "allow", "callId": "c"}
+		},
+	}}
+	g := newOnline(api)
+	if err := g.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	d, _ := g.Call(context.Background(), "read", json.RawMessage(`{}`))
+	if d.Kind != "deny" || calls.Load() != 0 {
+		t.Errorf("%+v after %d calls", d, calls.Load())
+	}
+}

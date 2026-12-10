@@ -109,6 +109,9 @@ type OnlineGovernor struct {
 	// reopenMu keeps two calls that both met a changed package from opening
 	// two sessions.
 	reopenMu sync.Mutex
+	// generation counts the sessions opened; a decision made under one
+	// generation is not carried out under another.
+	generation int
 }
 
 // sessionLife is how long the gateway keeps a session id; the shim opens a new
@@ -200,6 +203,7 @@ func (g *OnlineGovernor) reopen(ctx context.Context, stale string) error {
 	}
 	g.mu.Lock()
 	g.sess, g.pins, g.openedAt = sess, pins, g.now()
+	g.generation++
 	g.mu.Unlock()
 	return nil
 }
@@ -367,19 +371,59 @@ func digestOf(raw json.RawMessage) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Call asks the gateway; when it cannot be reached, the setting decides.
+// Call asks the gateway; when it cannot be reached, the setting decides. A
+// decision is made against one session. If the session is replaced on the way
+// (the gateway says the package changed, or the old one ran out) the call is
+// not sent on the new one as it stands: every local check is made again
+// against the new session, and the tool's definition must still be the one
+// the first session approved.
 func (g *OnlineGovernor) Call(ctx context.Context, tool string, args json.RawMessage) (Decision, error) {
-	sess, pins := g.current()
-	pin, pinned := pins[tool]
-	if sess.Status != "active" && sess.Status != "" {
-		return Decision{Kind: "pending", Message: "The server is waiting for an administrator" + suffixURL(sess.AdminURL) + ".", URL: sess.AdminURL}, nil
+	var first *sessionPin
+	for attempt := 0; ; attempt++ {
+		g.mu.Lock()
+		sess, pins, gen := g.sess, g.pins, g.generation
+		g.mu.Unlock()
+		pin, pinned := pins[tool]
+		if sess.Status != "active" && sess.Status != "" {
+			return Decision{Kind: "pending", Message: "The server is waiting for an administrator" + suffixURL(sess.AdminURL) + ".", URL: sess.AdminURL}, nil
+		}
+		if !pinned || deniedBy(sess, tool) {
+			return Decision{Kind: "deny", Reason: "tool_not_pinned", Message: "this tool is not approved"}, nil
+		}
+		if first != nil && pin.Hash != first.Hash {
+			return Decision{Kind: "deny", Reason: "tool_changed", Message: "this tool's definition changed with the new session; an administrator must approve it again"}, nil
+		}
+		if first == nil {
+			p := pin
+			first = &p
+		}
+		d, ok := g.fastRead(ctx, tool, pin, args)
+		if g.generationNow() != gen {
+			if attempt > 0 {
+				return Decision{Kind: "deny", Reason: "package_changed", Message: changedMessage("package_changed")}, nil
+			}
+			continue
+		}
+		if ok {
+			return d, nil
+		}
+		d, again, err := g.callGateway(ctx, sess, pin, tool, args, attempt == 0)
+		if again {
+			continue
+		}
+		return d, err
 	}
-	if !pinned || deniedBy(sess, tool) {
-		return Decision{Kind: "deny", Reason: "tool_not_pinned", Message: "this tool is not approved"}, nil
-	}
-	if d, ok := g.fastRead(ctx, tool, pin, args); ok {
-		return d, nil
-	}
+}
+
+func (g *OnlineGovernor) generationNow() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.generation
+}
+
+// callGateway sends the call. again is true when a new session was opened and
+// the caller has to check everything against it before sending anything.
+func (g *OnlineGovernor) callGateway(ctx context.Context, sess session, pin sessionPin, tool string, args json.RawMessage, canReopen bool) (d Decision, again bool, err error) {
 	body := map[string]any{"tool": tool, "sessionRef": g.sessionRef}
 	if g.Screen == "local" {
 		body["argumentsDigest"] = digestOf(args)
@@ -387,19 +431,22 @@ func (g *OnlineGovernor) Call(ctx context.Context, tool string, args json.RawMes
 	} else {
 		body["arguments"] = args
 	}
-	r, _, err := g.send(ctx, "/api/fw/local/calls", body, true, true)
+	r, reopened, err := g.send(ctx, "/api/fw/local/calls", body, false, canReopen)
+	if err == nil && reopened {
+		return Decision{}, true, nil
+	}
 	if code := conflictCode(r); err == nil && code != "" {
-		return Decision{Kind: "deny", Reason: code, Message: changedMessage(code)}, nil
+		return Decision{Kind: "deny", Reason: code, Message: changedMessage(code)}, false, nil
 	}
 	if err != nil || r.Status < 200 || r.Status > 299 {
 		if sess.Settings.Offline == "allow_read_pinned" && pin.Risk == "read" {
-			return Decision{Kind: "allow", CallID: "local-" + randomID()}, nil
+			return Decision{Kind: "allow", CallID: "local-" + randomID()}, false, nil
 		}
 		reason := "gateway_unreachable"
 		if err == nil {
 			err = fmt.Errorf("HTTP %d", r.Status)
 		}
-		return Decision{Kind: "deny", Reason: reason, Message: "the gateway could not be asked (" + err.Error() + ")"}, nil
+		return Decision{Kind: "deny", Reason: reason, Message: "the gateway could not be asked (" + err.Error() + ")"}, false, nil
 	}
 	var out struct {
 		Decision   string          `json:"decision"`
@@ -411,13 +458,13 @@ func (g *OnlineGovernor) Call(ctx context.Context, tool string, args json.RawMes
 		Arguments  json.RawMessage `json:"arguments"`
 	}
 	if err := json.Unmarshal(r.Body, &out); err != nil {
-		return Decision{}, errors.New("the gateway's decision could not be read")
+		return Decision{}, false, errors.New("the gateway's decision could not be read")
 	}
 	switch out.Decision {
 	case "allow", "deny", "pending", "redact":
-		return Decision{Kind: out.Decision, CallID: out.CallID, Reason: out.Reason, Message: out.Message, ApprovalID: out.ApprovalID, URL: out.URL, Arguments: out.Arguments}, nil
+		return Decision{Kind: out.Decision, CallID: out.CallID, Reason: out.Reason, Message: out.Message, ApprovalID: out.ApprovalID, URL: out.URL, Arguments: out.Arguments}, false, nil
 	}
-	return Decision{}, fmt.Errorf("the gateway answered %q", out.Decision)
+	return Decision{}, false, fmt.Errorf("the gateway answered %q", out.Decision)
 }
 
 // Result sends the result for screening; a result that cannot be checked is

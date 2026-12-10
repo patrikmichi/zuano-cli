@@ -10,21 +10,21 @@ legal advice and does not certify compliance.
 
 | Command | Request |
 |---|---|
-| `zuano compliance packs [--from D --to D]` | `GET /api/compliance/packs` |
+| `zuano compliance packs [--from D --to D] [--cursor C]` | `GET /api/compliance/packs` |
 | `zuano compliance controls --pack P [--from D --to D] [--gaps]` | `GET /api/compliance/packs/{pack}/controls` |
 | `zuano compliance export --pack P --from D --to D [--wait [--wait-timeout T] [--out F]]` | `POST /api/compliance/exports`, the job, then `GET .../{id}/download` |
-| `zuano compliance exports list` | `GET /api/compliance/exports` |
+| `zuano compliance exports list [--cursor C]` | `GET /api/compliance/exports` |
 | `zuano compliance exports show <id>` | `GET /api/compliance/exports/{id}` |
 | `zuano compliance exports delete <id> [--yes]` | `DELETE /api/compliance/exports/{id}` |
-| `zuano compliance schedules list` | `GET /api/compliance/schedules` |
+| `zuano compliance schedules list [--cursor C]` | `GET /api/compliance/schedules` |
 | `zuano compliance schedules create --pack P --to EMAIL [--frequency monthly\|quarterly\|yearly]` | `POST /api/compliance/schedules` |
 | `zuano compliance schedules delete <id> [--yes]` | `DELETE /api/compliance/schedules/{id}` |
 | `zuano compliance share <export> --to EMAIL [--expires 14d]` (1d to 30d) | `POST /api/compliance/exports/{id}/shares` |
 | `zuano compliance verify <volume.zip>... [--keys F]` | none for a keys file; otherwise `GET /.well-known/zuano-evidence-keys` |
-| `zuano compliance incidents list` | `GET /api/compliance/incidents` |
+| `zuano compliance incidents list [--cursor C]` | `GET /api/compliance/incidents` |
 | `zuano compliance incidents show <id>` | `GET /api/compliance/incidents/{id}` |
 | `zuano compliance incidents create --title T [--severity low\|medium\|high\|critical] [--detected-at RFC3339] [--description TEXT\|-]` | `POST /api/compliance/incidents` |
-| `zuano compliance dsr list` | `GET /api/compliance/dsr` |
+| `zuano compliance dsr list [--cursor C]` | `GET /api/compliance/dsr` |
 | `zuano compliance dsr create --kind access\|erasure\|rectification\|restriction\|portability\|objection --subject EMAIL` | `POST /api/compliance/dsr` |
 | `zuano compliance dsr execute <id> --action verify\|erase\|sync\|extend\|complete\|reject [--outcome T] [--reason T] [--yes]` | `POST /api/compliance/dsr/{id}/execute` |
 | `zuano compliance access-review start [--scope all\|admins\|agents\|group:ID] [--due-days N] [--title T]` | `POST /api/compliance/access-reviews` |

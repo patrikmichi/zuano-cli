@@ -147,3 +147,11 @@ changed their flags or their output.
   next_cursor}` document. `zuano dlp findings --json` prints one page with its
   `next_cursor`; pass it as `--cursor` for the next.
 - The connector holds at most 32 MiB of unread request frames per connection.
+- A call the connector had decided on is not sent on a new firewall session
+  as it stands. After the gateway reports a changed package, or a session
+  reopens near its 24 hours, the status, approval, deny list and the tool's
+  definition are checked again against the new session, and a tool dropped,
+  quarantined or changed there is refused. Fast reads follow the same rule.
+- `zuano dlp policy versions` follows every page. Lists stop after 50 pages
+  and now say so on standard error with the cursor; `--cursor` continues from
+  there on every list, and `zuano dlp findings --json` prints that hint too.

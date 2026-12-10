@@ -10,7 +10,7 @@ and replaces the policy, tests a sample, lists findings and records feedback.
 |---|---|
 | `zuano dlp policy get [--yaml]` | `GET /api/admin/dlp/policy` |
 | `zuano dlp policy apply <file> [--dry-run]` | `PUT /api/admin/dlp/policy` with `{"document"}` (the file, read as YAML or JSON); `--dry-run` posts the same document as `{"draft"}` to `POST /api/admin/dlp/impact` |
-| `zuano dlp policy versions` | `GET /api/admin/dlp/policy/versions` |
+| `zuano dlp policy versions [--cursor C]` | `GET /api/admin/dlp/policy/versions` |
 | `zuano dlp test [--service S --tool T] [--direction in\|out] < file` | `POST /api/admin/dlp/test` |
 | `zuano dlp findings [--since 24h] [--class 'pii.*'] [--service S] [--cursor C]` | `GET /api/admin/dlp/findings` |
 | `zuano dlp stats [--since 7d] [--group-by class\|service\|tool\|agent\|rule]` | `GET /api/admin/dlp/stats` |

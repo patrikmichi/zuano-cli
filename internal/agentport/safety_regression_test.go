@@ -1536,3 +1536,23 @@ func TestWindsurfSkillProviderUsesDocumentedUserRoot(t *testing.T) {
 		t.Fatalf("windsurf OwnUserDirCount() = %d, want 1 — legacy compat root must not be own/writable", n)
 	}
 }
+
+func TestPreflightRefusesAPathThatDiffersFromAnExistingOneOnlyInCase(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "References"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "Notes.md"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"references/guide.md", "notes.md", "REFERENCES/a.md"} {
+		if err := verifyNoCaseAlias(root, rel); !errors.Is(err, ErrCaseAlias) {
+			t.Errorf("%s: err = %v", rel, err)
+		}
+	}
+	for _, rel := range []string{"References/guide.md", "Notes.md", "other.md", "new/dir/file.md"} {
+		if err := verifyNoCaseAlias(root, rel); err != nil {
+			t.Errorf("%s: err = %v", rel, err)
+		}
+	}
+}

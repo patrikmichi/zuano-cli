@@ -296,10 +296,14 @@ func sendToolCall(parent context.Context, c *client.Client, service, tool string
 		return nil, fmt.Errorf("marshal request body: %w", err)
 	}
 
-	if !validServiceID.MatchString(service) {
-		return nil, fmt.Errorf("%q is not a service name", service)
+	// An empty service is the gateway's own tools, on the aggregate endpoint.
+	path := "/api/mcp"
+	if service != "" {
+		if !validServiceID.MatchString(service) {
+			return nil, fmt.Errorf("%q is not a service name", service)
+		}
+		path = "/api/" + service + "/mcp"
 	}
-	path := "/api/" + service + "/mcp"
 	var extra http.Header
 	if waiting {
 		extra = preferWait(o.waitFor)

@@ -53,6 +53,8 @@ func (o fetchOptions) verify(h http.Header, body []byte, id, requestedVersion st
 		ID:      h.Get(headerCatalogID),
 		Version: h.Get(headerVersion),
 		Verdict: strings.TrimSpace(h.Get(headerScanVerdict)),
+
+		FilesSHA256: strings.TrimSpace(h.Get(headerFilesSha256)),
 	}
 	signed, err := o.policy.Check(h, art)
 	if err != nil {

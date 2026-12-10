@@ -324,6 +324,7 @@ func SkillCmd() *cobra.Command {
 	skill.AddCommand(SkillRollbackCmd())
 	skill.AddCommand(skillFromSessionCmd())
 	skill.AddCommand(SkillPromoteCmd())
+	skill.AddCommand(SkillUploadCmd())
 	return skill
 }
 

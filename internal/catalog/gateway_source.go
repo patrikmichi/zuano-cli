@@ -60,6 +60,7 @@ const (
 	headerVersion       = "X-Skill-Version"
 	headerCatalogID     = "X-Skill-Catalog-Id"
 	headerScanVerdict   = "X-Skill-Scan-Verdict"
+	headerFilesSha256   = "X-Skill-Files-Sha256"
 )
 
 // downloadPathPrefix / downloadPathSuffix build the download endpoint path:
@@ -175,6 +176,18 @@ func FetchSkill(doer Doer, id, version, channel string, opts ...Option) (*agentp
 	if catalogID == "" {
 		catalogID = id
 	}
+	if filesHash := strings.TrimSpace(resp.Header.Get(headerFilesSha256)); filesHash != "" {
+		if resolvedVersion == "" {
+			return nil, fmt.Errorf("catalog: %s: the download lists supporting files but names no version", id)
+		}
+		files, err := fetchSupportFiles(ctx, doer, id, resolvedVersion, channel, filesHash, newFetchOptions(opts).policy.Keys, resp.Header.Get(headerContentSha256))
+		if err != nil {
+			return nil, fmt.Errorf("catalog: %s: %w", id, err)
+		}
+		if err := addSupportFiles(skill, files); err != nil {
+			return nil, fmt.Errorf("catalog: %s: %w", id, err)
+		}
+	}
 	skill.Provenance = agentport.Provenance{
 		SourceProvider: agentport.ProviderID("gateway"),
 		CatalogID:      catalogID,
@@ -267,4 +280,26 @@ func verifyChecksum(body []byte, want string) error {
 func sha256Hex(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
+}
+
+// addSupportFiles puts the verified supporting files among the skill's
+// resources as plain, non-executable files. A path that the bundle already
+// has, in any letter case, stops the install.
+func addSupportFiles(skill *agentport.Skill, files []SupportFile) error {
+	have := map[string]string{}
+	for p := range skill.Resources {
+		have[strings.ToLower(p)] = p
+	}
+	for _, f := range files {
+		if other, dup := have[strings.ToLower(f.Path)]; dup {
+			return fmt.Errorf("supporting file %s collides with %s in the bundle", f.Path, other)
+		}
+	}
+	if skill.Resources == nil {
+		skill.Resources = map[string]agentport.ResourceFile{}
+	}
+	for _, f := range files {
+		skill.Resources[f.Path] = agentport.ResourceFile{Data: f.Data, Mode: 0o644}
+	}
+	return nil
 }

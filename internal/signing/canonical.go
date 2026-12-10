@@ -16,7 +16,8 @@ var jsLineSeparators = strings.NewReplacer("\\u2028", string(rune(0x2028)), "\\u
 
 // Message is the exact byte string that is signed: the canonical JSON (keys
 // sorted at every depth, no whitespace) of {id, sha256, verdict, version},
-// where verdict is the decoded scan-verdict object, not its base64 header.
+// where verdict is the decoded scan-verdict object, not its base64 header. A
+// version with supporting files adds files_sha256.
 func Message(a Artifact) ([]byte, error) {
 	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(a.Verdict))
 	if err != nil {
@@ -29,7 +30,11 @@ func Message(a Artifact) ([]byte, error) {
 		return nil, errors.New("the scan verdict header is not base64 JSON")
 	}
 	var b bytes.Buffer
-	if err := canonicalJSON(&b, map[string]any{"id": a.ID, "sha256": a.SHA256, "verdict": verdict, "version": a.Version}); err != nil {
+	doc := map[string]any{"id": a.ID, "sha256": a.SHA256, "verdict": verdict, "version": a.Version}
+	if a.FilesSHA256 != "" {
+		doc["files_sha256"] = a.FilesSHA256
+	}
+	if err := canonicalJSON(&b, doc); err != nil {
 		return nil, err
 	}
 	return b.Bytes(), nil

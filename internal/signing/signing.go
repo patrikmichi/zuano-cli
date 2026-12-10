@@ -48,6 +48,9 @@ type Artifact struct {
 	Version string
 	// Verdict is the X-Skill-Scan-Verdict header as sent (base64 JSON).
 	Verdict string
+	// FilesSHA256 is the X-Skill-Files-Sha256 header as sent: the hash of the
+	// list of files that come with the version, empty for a version with none.
+	FilesSHA256 string
 }
 
 // ContentSHA256 returns the hex sha256 of content.

@@ -60,3 +60,8 @@ changed their flags or their output.
 - **MCP firewall audit** of locally screened results now lists the findings
   (at most 50 per entry). It sent a count, which the gateway refused, so those
   audit batches were never recorded.
+- **Skill supporting files.** `zuano skill install` installs the text files that
+  come with a skill version, after checking the signed list, every file's hash and
+  size, and the paths; nothing is written unless all match. New
+  `zuano skill upload <folder>` saves a skill folder with its files. The download
+  signature now covers the file list.

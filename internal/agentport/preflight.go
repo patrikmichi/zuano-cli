@@ -67,12 +67,51 @@ func verifyPathHasNoSymlinks(root, rel string) error {
 	return nil
 }
 
+// ErrCaseAlias means a path to write differs only in letter case from one
+// already there: on a case-insensitive filesystem the write would land on the
+// other file.
+var ErrCaseAlias = errors.New("destination differs only in letter case from an existing path")
+
+// verifyNoCaseAlias refuses a path whose components match an existing entry
+// in every letter but case.
+func verifyNoCaseAlias(root, rel string) error {
+	cur := root
+	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+		if part == "" {
+			continue
+		}
+		entries, err := os.ReadDir(cur)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return fmt.Errorf("read %s: %w", cur, err)
+		}
+		exact := false
+		for _, e := range entries {
+			if e.Name() == part {
+				exact = true
+			} else if strings.EqualFold(e.Name(), part) {
+				return fmt.Errorf("%w: %s exists, %s was to be written", ErrCaseAlias, filepath.Join(cur, e.Name()), part)
+			}
+		}
+		if !exact {
+			return nil
+		}
+		cur = filepath.Join(cur, part)
+	}
+	return nil
+}
+
 func preflightWrite(targetPaths string, files map[string][]byte, overwrite bool) error {
 	if _, err := LoadManifest(); err != nil {
 		return fmt.Errorf("%w: %v", ErrLedgerUnavailable, err)
 	}
 	for rel := range files {
 		if err := verifyPathHasNoSymlinks(targetPaths, rel); err != nil {
+			return err
+		}
+		if err := verifyNoCaseAlias(targetPaths, rel); err != nil {
 			return err
 		}
 	}

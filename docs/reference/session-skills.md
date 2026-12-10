@@ -73,8 +73,18 @@ the organisation's.
 |---|---|
 | `zuano skill publish <dir> --scope personal\|org` | publish a skill; without `--scope` the gateway picks by role and the answer shows which |
 | `zuano skill list --personal [--json]` | your personal skills on the gateway, and where each stands in the organisation |
+| `zuano skill upload <folder> [--scope personal\|org] [--skill-id id]` | save SKILL.md and the text files next to it as your draft (a new version with `--skill-id`); `org` also sends it to review |
 | `zuano skill promote <skill-id>` | send a copy through the organisation's publish pipeline; the personal skill stays until the organisation's version is approved |
 | `zuano sync` | installs your personal skills for your agents, with the starter packs' (only your devices receive them); `--no-packs` skips both |
+
+A skill version can carry text files next to its SKILL.md. `skill install`
+fetches the signed list and every file by its hash, checks the signature,
+each hash and size, and writes nothing until all match. Files go inside the
+skill's folder only, never executable; a path that is absolute, has `..` or a
+backslash, names a Windows device, or differs from another only in letter case,
+a link already in the way, or an existing different file stops the install
+before anything is written. `skill rollback` removes them with the rest.
+`upload` refuses links, binary files and the same paths before sending.
 
 `--scope` is for skills; an agent, an MCP server or a plugin is always
 organisational. A plan without private publishing refuses `promote` (exit 30),

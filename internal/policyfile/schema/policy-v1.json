@@ -1029,6 +1029,9 @@
         },
         "mine_org_private": {
           "type": "boolean"
+        },
+        "contribute_cross_org": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false

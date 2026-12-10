@@ -97,6 +97,26 @@ networks:
 	}
 }
 
+func TestValidateAcceptsTheRecipesSection(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "policy.yaml", "version: 1\norg: acme\nrecipes:\n  serve: org_only\n  mine_org_private: true\n  contribute_cross_org: false\n")
+	d, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diags, err := d.Validate(); err != nil || len(diags) != 0 {
+		t.Errorf("diags = %v, %v", diags, err)
+	}
+	write(t, dir, "policy.yaml", "version: 1\norg: acme\nrecipes:\n  contribute_cross_org: \"yes\"\n")
+	d, err = Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diags, _ := d.Validate(); len(diags) == 0 {
+		t.Error("a non-boolean contribute_cross_org was accepted")
+	}
+}
+
 func TestLoadRefusesDuplicateSectionsAndBadFiles(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "a.yaml", "version: 1\norg: acme\n")

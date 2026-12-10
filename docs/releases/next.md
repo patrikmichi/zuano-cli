@@ -119,3 +119,11 @@ changed their flags or their output.
   both checked; a build without an update key says it cannot update itself.
 - Helm chart: a NetworkPolicy closes the health and metrics port, the enrollment
   token is a mounted file, and `image.digest` pins the image.
+- An API key limited to services is read-only on the REST API unless it was
+  created with the `rest:write` scope. A command that changes something with
+  such a key as `ZUANO_API_KEY` now says so and how to get a key that can,
+  instead of a bare 403. Tool calls through MCP are unchanged. The CLI never
+  creates API keys itself.
+- The connector saves a new key to disk before asking the gateway to rotate it,
+  asks for nothing when the save fails, and falls back to the pending key when
+  the broker turns the old one away, so a lost answer cannot lock it out.

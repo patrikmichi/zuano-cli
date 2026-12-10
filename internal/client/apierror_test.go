@@ -313,3 +313,25 @@ func TestProofSignerSwitchesTheSchemeToDPoP(t *testing.T) {
 		t.Errorf("signer args = %v", signer.args)
 	}
 }
+
+// A key narrowed to services reads the REST API and is refused a change until
+// it is minted with rest:write; the message says what to do instead of
+// echoing a bare 403.
+func TestAReadOnlyKeyRefusalSaysHowToGetAKeyThatMayChangeThings(t *testing.T) {
+	c := refusalServer(t, 403, nil, `{"error":"forbidden","message":"This key is read-only on the REST API. Create a key with the rest:write scope to change things."}`)
+	_, err := c.Get("/x")
+	var ro *ReadOnlyKeyError
+	if !errors.As(err, &ro) {
+		t.Fatalf("err = %v, want a *ReadOnlyKeyError", err)
+	}
+	for _, want := range []string{"read-only", "rest:write", "ZUANO_API_KEY"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("%q lacks %q", err.Error(), want)
+		}
+	}
+	// Another 403 is not taken for it.
+	c = refusalServer(t, 403, nil, `{"error":"forbidden","message":"not your project"}`)
+	if _, err := c.Get("/x"); errors.As(err, &ro) {
+		t.Errorf("an ordinary 403 became %v", err)
+	}
+}

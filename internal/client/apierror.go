@@ -222,6 +222,16 @@ func (*NotSignedInError) Error() string {
 // ExitCode is the process exit status for the refusal.
 func (*NotSignedInError) ExitCode() int { return ExitNotSignedIn }
 
+// ReadOnlyKeyError is the 403 a gateway answers with when an API key limited to
+// some services, and minted without the rest:write scope, tries to change
+// something over the REST API. Reading, and tool calls within its services,
+// still work.
+type ReadOnlyKeyError struct{ RequestID string }
+
+func (e *ReadOnlyKeyError) Error() string {
+	return "this API key is read-only on the REST API, so it cannot change anything there. Create a key with the rest:write scope (Settings, API keys, allow changes through the REST API) and use it as ZUANO_API_KEY, or sign in with `" + brand.Cmd("login") + "`" + requestIDSuffix(textsafe.Clean(e.RequestID))
+}
+
 // NetworkOfflineError is the 503 a gateway answers with when a call needs a
 // private network that has no connector agent online. It clears when an agent
 // reconnects, so a retry after the wait can succeed.
@@ -326,6 +336,8 @@ func refusalOf(resp *http.Response) error {
 	switch {
 	case (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) && b.Error == codeStepUpRequired:
 		return &StepUpRequiredError{Action: b.StepUp.Action, Digest: b.StepUp.Digest, RequestID: id}
+	case resp.StatusCode == http.StatusForbidden && strings.Contains(b.Message, "read-only on the REST API") && strings.Contains(b.Message, "rest:write"):
+		return &ReadOnlyKeyError{RequestID: id}
 	case resp.StatusCode == http.StatusUnauthorized && b.Error == codeReauthRequired:
 		return &ReauthRequiredError{}
 	case resp.StatusCode == http.StatusServiceUnavailable && offlineNetworkCodes[b.Network.Error]:

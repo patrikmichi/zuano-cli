@@ -444,6 +444,7 @@ type fakeState struct {
 	mu       sync.Mutex
 	received []string
 	sampling json.RawMessage
+	answered *sync.Cond
 }
 
 func (s *fakeState) record(method string, samplingErr json.RawMessage) {
@@ -452,7 +453,25 @@ func (s *fakeState) record(method string, samplingErr json.RawMessage) {
 	s.received = append(s.received, method)
 	if samplingErr != nil {
 		s.sampling = samplingErr
+		if s.answered != nil {
+			s.answered.Broadcast()
+		}
 	}
+}
+
+// samplingAnswer blocks until the server has read the answer to the sampling
+// request it made, and returns it. The shim answers a server's request on its
+// own goroutine, so nothing else orders that answer against the agent's calls.
+func (s *fakeState) samplingAnswer() json.RawMessage {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.answered == nil {
+		s.answered = sync.NewCond(&s.mu)
+	}
+	for s.sampling == nil {
+		s.answered.Wait()
+	}
+	return s.sampling
 }
 
 func (s *fakeState) snapshot() ([]string, json.RawMessage) {

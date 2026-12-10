@@ -140,11 +140,19 @@ func TestShimRelaysInitializeDropsClientCapabilitiesAndRefusesServerRequests(t *
 	// A notification goes through; the call that follows proves the order.
 	h.send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
 	h.request(`{"jsonrpc":"2.0","id":2,"method":"ping"}`)
+	answer := make(chan json.RawMessage, 1)
+	go func() { answer <- st.samplingAnswer() }()
+	var sampling json.RawMessage
+	select {
+	case sampling = <-answer:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the server never received an answer to its request")
+	}
 	h.agentW.Close()
 	if err := <-h.done; err != nil {
 		t.Fatalf("the shim ended with %v", err)
 	}
-	received, sampling := st.snapshot()
+	received, _ := st.snapshot()
 	got := strings.Join(received, ",")
 	if !strings.Contains(got, "initialize") || !strings.Contains(got, "notifications/initialized") {
 		t.Errorf("server saw %s", got)

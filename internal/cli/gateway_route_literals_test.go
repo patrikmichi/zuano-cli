@@ -23,6 +23,11 @@ func pathParts(e ast.Expr) (text string, dynamic, ok bool) {
 		}
 		s, err := strconv.Unquote(x.Value)
 		return s, false, err == nil
+	case *ast.Ident:
+		if v, ok := pathConsts[x.Name]; ok {
+			return v, false, true
+		}
+		return "", true, false
 	case *ast.BinaryExpr:
 		if x.Op != token.ADD {
 			return "", false, false
@@ -44,6 +49,42 @@ func pathParts(e ast.Expr) (text string, dynamic, ok bool) {
 		}
 	}
 	return "", true, false
+}
+
+// pathConsts are the package's string constants, so a path built from one is
+// still a path the test can check.
+var pathConsts = map[string]string{}
+
+// loadPathConsts reads the string constants of every non-test file.
+func loadPathConsts(t *testing.T) {
+	t.Helper()
+	fset := token.NewFileSet()
+	_ = filepath.WalkDir(filepath.Join("..", "..", "internal", "cli"), func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		f, perr := parser.ParseFile(fset, path, nil, 0)
+		if perr != nil {
+			return perr
+		}
+		for _, d := range f.Decls {
+			if g, ok := d.(*ast.GenDecl); ok && g.Tok == token.CONST {
+				for _, spec := range g.Specs {
+					vs := spec.(*ast.ValueSpec)
+					for i, name := range vs.Names {
+						if i < len(vs.Values) {
+							if lit, ok := vs.Values[i].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+								if v, err := strconv.Unquote(lit.Value); err == nil {
+									pathConsts[name.Name] = v
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		return nil
+	})
 }
 
 func replaceVerbs(f string) string {
@@ -68,6 +109,7 @@ type routeUse struct {
 // HTTP method when it sits next to one.
 func gatewayPathUses(t *testing.T) []routeUse {
 	t.Helper()
+	loadPathConsts(t)
 	var uses []routeUse
 	fset := token.NewFileSet()
 	err := filepath.WalkDir(filepath.Join("..", "..", "internal"), func(path string, d fs.DirEntry, err error) error {
@@ -125,7 +167,13 @@ func gatewayPathUses(t *testing.T) []routeUse {
 // serve yet; each command that uses one says so instead of failing on a 404.
 // An entry fails TestPendingGatewayRoutesAreStillMissing as soon as the route
 // is in gateway-routes.txt, so the list cannot outlive the gap.
-var pendingGatewayRoutes = []string{}
+var pendingGatewayRoutes = []string{
+	"GET /api/v1/connectors/custom",
+	"GET /api/v1/connectors/custom/{}",
+	"GET /api/v1/connectors/custom/{}/versions",
+	"POST /api/v1/connectors/custom/{}/disable",
+	"GET /api/v1/connectors/custom/{}/export",
+}
 
 func pendingRoutes() []gatewayRoute {
 	var out []gatewayRoute

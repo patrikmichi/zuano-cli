@@ -17,7 +17,7 @@ import (
 	"github.com/patrikmichi/zuano-cli/internal/textsafe"
 )
 
-const connectorsAPI = "/api/connectors"
+const connectorsAPI = "/api/v1/connectors"
 
 var riskClasses = map[string]bool{"read": true, "write": true, "destructive": true, "outward": true}
 
@@ -291,7 +291,7 @@ func connectorsListCmd() *cobra.Command {
 			}
 			raw, err := builderRequest(cmd, c, f.jsonOut, http.MethodGet, connectorsAPI+"/custom", nil, &doc)
 			if err != nil {
-				return err
+				return unsupportedYet(err, "custom connector management")
 			}
 			out := cmd.OutOrStdout()
 			if f.jsonOut {
@@ -351,7 +351,7 @@ func connectorsShowCmd() *cobra.Command {
 			}
 			raw, err := builderRequest(cmd, c, f.jsonOut, http.MethodGet, connectorsAPI+"/custom/"+url.PathEscape(slug), nil, &doc)
 			if err != nil {
-				return err
+				return unsupportedYet(err, "custom connector management")
 			}
 			out := cmd.OutOrStdout()
 			if f.jsonOut {
@@ -399,7 +399,7 @@ func connectorsVersionsCmd() *cobra.Command {
 			}
 			raw, err := builderRequest(cmd, c, f.jsonOut, http.MethodGet, connectorsAPI+"/custom/"+url.PathEscape(slug)+"/versions", nil, &doc)
 			if err != nil {
-				return err
+				return unsupportedYet(err, "custom connector management")
 			}
 			out := cmd.OutOrStdout()
 			if f.jsonOut {
@@ -498,7 +498,7 @@ func connectorsDisableCmd() *cobra.Command {
 				return err
 			}
 			if _, err := builderRequest(cmd, c, f.jsonOut, http.MethodPost, connectorsAPI+"/custom/"+url.PathEscape(slug)+"/disable", map[string]any{}, nil); err != nil {
-				return err
+				return unsupportedYet(err, "custom connector management")
 			}
 			if !f.jsonOut {
 				fmt.Fprintf(cmd.OutOrStdout(), "Disabled %s\n", textsafe.Clean(slug))
@@ -529,7 +529,7 @@ func connectorsExportCmd() *cobra.Command {
 			}
 			raw, err := builderRequest(cmd, c, true, http.MethodGet, connectorsAPI+"/custom/"+url.PathEscape(slug)+"/export", nil, nil)
 			if err != nil {
-				return err
+				return unsupportedYet(err, "custom connector management")
 			}
 			if outFile == "" {
 				printRaw(cmd.OutOrStdout(), raw)

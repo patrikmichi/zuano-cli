@@ -23,10 +23,10 @@ const importReply = `{"draftId":"drf_1","revision":4,"format":"openapi3","operat
 
 func importGateway(t *testing.T) *packServer {
 	return a2aGateway(t, routeFns{
-		"POST /api/connectors/import":               jsonReply(201, importReply),
-		"PATCH /api/connectors/drafts/drf_1":        jsonReply(200, `{}`),
-		"POST /api/connectors/drafts/drf_1/preview": jsonReply(200, `{"tools":[{"name":"list_pets","risk":"read","method":"get","path":"/pets"}],"quality":{"passed":true,"issues":[]},"version":2}`),
-		"POST /api/connectors/drafts/drf_1/publish": jsonReply(200, `{"slug":"pets","version":2}`),
+		"POST /api/v1/connectors/import":               jsonReply(201, importReply),
+		"PATCH /api/v1/connectors/drafts/drf_1":        jsonReply(200, `{}`),
+		"POST /api/v1/connectors/drafts/drf_1/preview": jsonReply(200, `{"tools":[{"name":"list_pets","risk":"read","method":"get","path":"/pets"}],"quality":{"passed":true,"issues":[]},"version":2}`),
+		"POST /api/v1/connectors/drafts/drf_1/publish": jsonReply(200, `{"slug":"pets","version":2}`),
 	})
 }
 
@@ -41,11 +41,11 @@ func TestConnectorsImportList(t *testing.T) {
 			t.Errorf("list lacks %q:\n%s", want, out)
 		}
 	}
-	b := gw.body("POST /api/connectors/import", 0)
+	b := gw.body("POST /api/v1/connectors/import", 0)
 	if b["format"] != "openapi3" || !strings.Contains(b["text"].(string), "listPets") || b["url"] != nil {
 		t.Errorf("body = %v", b)
 	}
-	if gw.count("PATCH /api/connectors/drafts/drf_1") != 0 {
+	if gw.count("PATCH /api/v1/connectors/drafts/drf_1") != 0 {
 		t.Error("--list changed the draft")
 	}
 	if out, err := runCommand(t, ConnectorsCmd(), "import", writeSpec(t, "p.json", petstore), "--list", "--json"); err != nil || !strings.Contains(out, `"draftId"`) {
@@ -59,23 +59,23 @@ func TestConnectorsImportSelectsPreviewsAndPublishes(t *testing.T) {
 	if err != nil || !strings.Contains(out, "Draft drf_1: 1 tool(s)") || !strings.Contains(out, "Nothing is published yet") {
 		t.Fatalf("import: %v\n%s", err, out)
 	}
-	p := gw.body("PATCH /api/connectors/drafts/drf_1", 0)
+	p := gw.body("PATCH /api/v1/connectors/drafts/drf_1", 0)
 	sel := p["selection"].(map[string]any)
 	ro := p["riskOverrides"].(map[string]any)["listPets"].(map[string]any)
 	if p["expectedRevision"] != 4.0 || sel["operations"].([]any)[0] != "listPets" || p["slug"] != "pets" || p["authConfigId"] != "ac_1" || ro["class"] != "write" || ro["reason"] != "it logs the caller" {
 		t.Errorf("patch = %v", p)
 	}
-	if gw.count("POST /api/connectors/drafts/drf_1/publish") != 0 {
+	if gw.count("POST /api/v1/connectors/drafts/drf_1/publish") != 0 {
 		t.Error("published without --publish")
 	}
 	out, err = runCommand(t, ConnectorsCmd(), "import", writeSpec(t, "p.json", petstore), "--suggest", "--publish")
 	if err != nil || !strings.Contains(out, "Published pets version 2") {
 		t.Fatalf("publish: %v\n%s", err, out)
 	}
-	if sel := gw.body("PATCH /api/connectors/drafts/drf_1", 1)["selection"].(map[string]any); sel["suggest"] != true {
+	if sel := gw.body("PATCH /api/v1/connectors/drafts/drf_1", 1)["selection"].(map[string]any); sel["suggest"] != true {
 		t.Errorf("selection = %v", sel)
 	}
-	if pub := gw.body("POST /api/connectors/drafts/drf_1/publish", 0); pub["expectedVersion"] != 2.0 {
+	if pub := gw.body("POST /api/v1/connectors/drafts/drf_1/publish", 0); pub["expectedVersion"] != 2.0 {
 		t.Errorf("publish body = %v", pub)
 	}
 }
@@ -85,7 +85,7 @@ func TestConnectorsImportFromAURLIsFetchedByTheGateway(t *testing.T) {
 	if _, err := runCommand(t, ConnectorsCmd(), "import", "https://api.example.com/openapi.json", "--list", "--format", "openapi3"); err != nil {
 		t.Fatal(err)
 	}
-	b := gw.body("POST /api/connectors/import", 0)
+	b := gw.body("POST /api/v1/connectors/import", 0)
 	if b["url"] != "https://api.example.com/openapi.json" || b["text"] != nil || b["format"] != "openapi3" {
 		t.Errorf("body = %v", b)
 	}
@@ -119,7 +119,7 @@ func TestConnectorsImportExitCodes(t *testing.T) {
 			t.Errorf("%s: exit %d (%v), want %d", tc.name, exitCodeOf(err), err, tc.want)
 		}
 	}
-	if gw.count("POST /api/connectors/import") != 0 {
+	if gw.count("POST /api/v1/connectors/import") != 0 {
 		t.Error("a bad file reached the gateway")
 	}
 	big := writeSpec(t, "big.json", `{"openapi":"3.0.0","x":"`+strings.Repeat("a", 8<<20)+`"}`)
@@ -141,13 +141,13 @@ func TestConnectorsImportExitCodes(t *testing.T) {
 
 func TestConnectorsImportQualityGateAndAgents(t *testing.T) {
 	gw := a2aGateway(t, routeFns{
-		"POST /api/connectors/import":               jsonReply(201, importReply),
-		"PATCH /api/connectors/drafts/drf_1":        jsonReply(200, `{}`),
-		"POST /api/connectors/drafts/drf_1/preview": jsonReply(200, `{"tools":[],"quality":{"passed":false,"issues":["no tool has a description"]},"version":1}`),
-		"POST /api/connectors/drafts/drf_1/publish": jsonReply(200, `{}`),
+		"POST /api/v1/connectors/import":               jsonReply(201, importReply),
+		"PATCH /api/v1/connectors/drafts/drf_1":        jsonReply(200, `{}`),
+		"POST /api/v1/connectors/drafts/drf_1/preview": jsonReply(200, `{"tools":[],"quality":{"passed":false,"issues":["no tool has a description"]},"version":1}`),
+		"POST /api/v1/connectors/drafts/drf_1/publish": jsonReply(200, `{}`),
 	})
 	out, err := runCommand(t, ConnectorsCmd(), "import", writeSpec(t, "a.json", petstore), "--suggest", "--publish")
-	if exitCodeOf(err) != exitQualityGate || !strings.Contains(out, "quality: no tool has a description") || gw.count("POST /api/connectors/drafts/drf_1/publish") != 0 {
+	if exitCodeOf(err) != exitQualityGate || !strings.Contains(out, "quality: no tool has a description") || gw.count("POST /api/v1/connectors/drafts/drf_1/publish") != 0 {
 		t.Errorf("quality gate: exit %d\n%s", exitCodeOf(err), out)
 	}
 	t.Setenv("ZUANO_AGENT", "1")
@@ -165,13 +165,13 @@ func TestConnectorsImportQualityGateAndAgents(t *testing.T) {
 
 func TestCustomConnectorCommands(t *testing.T) {
 	gw := a2aGateway(t, routeFns{
-		"GET /api/connectors/custom":                jsonReply(200, `{"items":[{"slug":"pets","name":"Pets","version":2,"status":"published","tools":5,"updatedAt":"2026-10-15"}]}`),
-		"GET /api/connectors/custom/pets":           jsonReply(200, `{"connector":{"slug":"pets","name":"Pets","version":2,"status":"published","auth":"api_key","tools":[{"name":"list_pets","risk":"read"}]}}`),
-		"GET /api/connectors/custom/pets/versions":  jsonReply(200, `{"items":[{"version":2,"status":"published","at":"2026-10-15","by":"patrik"},{"version":1,"status":"superseded","at":"2026-10-01"}]}`),
-		"POST /api/connectors/custom/pets/disable":  jsonReply(200, `{}`),
-		"GET /api/connectors/custom/pets/export":    jsonReply(200, `{"slug":"pets","tools":[]}`),
-		"GET /api/connectors/drafts":                jsonReply(200, `{"items":[{"id":"drf_7","nextVersion":3}]}`),
-		"POST /api/connectors/drafts/drf_7/publish": jsonReply(200, `{"slug":"pets","version":3}`),
+		"GET /api/v1/connectors/custom":                   jsonReply(200, `{"items":[{"slug":"pets","name":"Pets","version":2,"status":"published","tools":5,"updatedAt":"2026-10-15"}]}`),
+		"GET /api/v1/connectors/custom/pets":              jsonReply(200, `{"connector":{"slug":"pets","name":"Pets","version":2,"status":"published","auth":"api_key","tools":[{"name":"list_pets","risk":"read"}]}}`),
+		"GET /api/v1/connectors/custom/pets/versions":     jsonReply(200, `{"items":[{"version":2,"status":"published","at":"2026-10-15","by":"patrik"},{"version":1,"status":"superseded","at":"2026-10-01"}]}`),
+		"POST /api/v1/connectors/custom/pets/disable":     jsonReply(200, `{}`),
+		"GET /api/v1/connectors/custom/pets/export":       jsonReply(200, `{"slug":"pets","tools":[]}`),
+		"GET /api/v1/connectors/drafts":                jsonReply(200, `{"items":[{"id":"drf_7","nextVersion":3}]}`),
+		"POST /api/v1/connectors/drafts/drf_7/publish": jsonReply(200, `{"slug":"pets","version":3}`),
 	})
 	if out, err := runCommand(t, ConnectorsCmd(), "list"); err != nil || !strings.Contains(out, "pets  Pets  v2") {
 		t.Errorf("list: %v\n%s", err, out)
@@ -185,10 +185,10 @@ func TestCustomConnectorCommands(t *testing.T) {
 	if out, err := runCommand(t, ConnectorsCmd(), "publish", "pets"); err != nil || !strings.Contains(out, "Published pets version 3") {
 		t.Errorf("publish: %v\n%s", err, out)
 	}
-	if b := gw.body("POST /api/connectors/drafts/drf_7/publish", 0); b["expectedVersion"] != 3.0 {
+	if b := gw.body("POST /api/v1/connectors/drafts/drf_7/publish", 0); b["expectedVersion"] != 3.0 {
 		t.Errorf("publish body = %v", b)
 	}
-	if _, err := runCommand(t, ConnectorsCmd(), "publish", "pets", "--version", "5"); err != nil || gw.body("POST /api/connectors/drafts/drf_7/publish", 1)["expectedVersion"] != 5.0 {
+	if _, err := runCommand(t, ConnectorsCmd(), "publish", "pets", "--version", "5"); err != nil || gw.body("POST /api/v1/connectors/drafts/drf_7/publish", 1)["expectedVersion"] != 5.0 {
 		t.Errorf("publish --version: %v", err)
 	}
 	if _, err := runCommand(t, ConnectorsCmd(), "disable", "pets"); err == nil {
@@ -216,7 +216,7 @@ func TestCustomConnectorCommands(t *testing.T) {
 
 func TestPublishNeedsExactlyOneDraft(t *testing.T) {
 	drafts := `{"items":[]}`
-	a2aGateway(t, routeFns{"GET /api/connectors/drafts": func(_ *packServer, w http.ResponseWriter, r *http.Request) { jsonReply(200, drafts)(nil, w, r) }})
+	a2aGateway(t, routeFns{"GET /api/v1/connectors/drafts": func(_ *packServer, w http.ResponseWriter, r *http.Request) { jsonReply(200, drafts)(nil, w, r) }})
 	if _, err := runCommand(t, ConnectorsCmd(), "publish", "pets"); err == nil || !strings.Contains(err.Error(), "0 open drafts") {
 		t.Errorf("no draft: %v", err)
 	}

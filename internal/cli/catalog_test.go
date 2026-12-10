@@ -11,8 +11,8 @@ import (
 
 func TestCatalogSearchAndShow(t *testing.T) {
 	gw := a2aGateway(t, routeFns{
-		"GET /api/catalog/browse":         jsonReply(200, `{"items":[{"key":"gmail","name":"Gmail","sources":[{"source":"native","tools":24},{"source":"federated","tools":40}],"preferred":"native"},{"key":"gh","name":"GitHub","sources":[{"source":"registry"}]}],"nextCursor":"n"}`),
-		"GET /api/catalog/services/gmail": jsonReply(200, `{"service":{"key":"gmail","name":"Gmail","summary":"Read and send mail","sources":[{"source":"native","tools":24,"name":"Gmail (built in)"},{"source":"federated","tools":40,"name":"Composio Gmail"}],"preferred":"native"}}`),
+		"GET /api/v1/catalog/browse":         jsonReply(200, `{"items":[{"key":"gmail","name":"Gmail","sources":[{"source":"native","tools":24},{"source":"federated","tools":40}],"preferred":"native"},{"key":"gh","name":"GitHub","sources":[{"source":"registry"}]}],"nextCursor":"n"}`),
+		"GET /api/v1/catalog/services/gmail": jsonReply(200, `{"service":{"key":"gmail","name":"Gmail","summary":"Read and send mail","sources":[{"source":"native","tools":24,"name":"Gmail (built in)"},{"source":"federated","tools":40,"name":"Composio Gmail"}],"preferred":"native"}}`),
 	})
 	out, err := runCommand(t, CatalogCmd(), "search", "mail", "--source", "native", "--cursor", "c0")
 	if err != nil || !strings.Contains(out, "native, federated") || !strings.Contains(out, "More: --cursor n") {
@@ -31,7 +31,7 @@ func TestCatalogSearchAndShow(t *testing.T) {
 	if _, err := runCommand(t, CatalogCmd(), "show", "a/b"); err == nil {
 		t.Error("a path as the service")
 	}
-	if q := gw.count("GET /api/catalog/browse"); q != 2 {
+	if q := gw.count("GET /api/v1/catalog/browse"); q != 2 {
 		t.Errorf("browse requests = %d", q)
 	}
 }
@@ -39,10 +39,10 @@ func TestCatalogSearchAndShow(t *testing.T) {
 func TestCatalogFederated(t *testing.T) {
 	secret := fakeSecret("vendor")
 	gw := a2aGateway(t, routeFns{
-		"GET /api/catalog/federated":             jsonReply(200, `{"items":[{"id":"fed_1","vendor":"composio","credentialMode":"per_user","apps":3,"health":"ok","reviewQueue":12}]}`),
-		"GET /api/catalog/federated/fed_1":       jsonReply(200, `{"federated":{"id":"fed_1","vendor":"composio","credentialMode":"per_user","health":"ok","apps":[{"vendorApp":"gmail","status":"enabled","tools":40}]}}`),
-		"POST /api/catalog/federated":            jsonReply(201, `{"federated":{"id":"fed_2"}}`),
-		"POST /api/catalog/federated/fed_1/apps": jsonReply(202, `{}`),
+		"GET /api/v1/catalog/federated":             jsonReply(200, `{"items":[{"id":"fed_1","vendor":"composio","credentialMode":"per_user","apps":3,"health":"ok","reviewQueue":12}]}`),
+		"GET /api/v1/catalog/federated/fed_1":       jsonReply(200, `{"federated":{"id":"fed_1","vendor":"composio","credentialMode":"per_user","health":"ok","apps":[{"vendorApp":"gmail","status":"enabled","tools":40}]}}`),
+		"POST /api/v1/catalog/federated":            jsonReply(201, `{"federated":{"id":"fed_2"}}`),
+		"POST /api/v1/catalog/federated/fed_1/apps": jsonReply(202, `{}`),
 	})
 	if out, err := runCommand(t, CatalogCmd(), "federated", "list"); err != nil || !strings.Contains(out, "fed_1  composio  per_user     3     ok      12") {
 		t.Errorf("list: %v\n%s", err, out)
@@ -54,7 +54,7 @@ func TestCatalogFederated(t *testing.T) {
 	if err != nil || strings.Contains(out, secret) || !strings.Contains(out, "Added composio as fed_2") {
 		t.Fatalf("add: %v\n%s", err, out)
 	}
-	b := gw.body("POST /api/catalog/federated", 0)
+	b := gw.body("POST /api/v1/catalog/federated", 0)
 	if b["vendor"] != "composio" || b["credentialMode"] != "per_user" || b["credentials"].(map[string]any)["api_key"] != secret {
 		t.Errorf("add body = %v", b)
 	}
@@ -67,8 +67,8 @@ func TestCatalogFederated(t *testing.T) {
 	if out, err := runCommand(t, CatalogCmd(), "federated", "enable", "fed_1", "gmail", "slack"); err != nil || !strings.Contains(out, "Enabling 2 app(s)") {
 		t.Errorf("enable: %v\n%s", err, out)
 	}
-	if apps := gw.body("POST /api/catalog/federated/fed_1/apps", 0)["apps"].([]any); len(apps) != 2 || apps[0].(map[string]any)["vendorApp"] != "gmail" {
-		t.Errorf("enable body = %v", gw.body("POST /api/catalog/federated/fed_1/apps", 0))
+	if apps := gw.body("POST /api/v1/catalog/federated/fed_1/apps", 0)["apps"].([]any); len(apps) != 2 || apps[0].(map[string]any)["vendorApp"] != "gmail" {
+		t.Errorf("enable body = %v", gw.body("POST /api/v1/catalog/federated/fed_1/apps", 0))
 	}
 	stubBrowserWith(t, nil)
 	if out, err := runCommand(t, CatalogCmd(), "federated", "review", "fed_1", "--no-browser"); err != nil || !strings.Contains(out, "/catalog/federated/fed_1") {
@@ -81,7 +81,7 @@ func TestCatalogFederated(t *testing.T) {
 	if _, err := runCommand(t, CatalogCmd(), "federated", "review", "fed_1"); err == nil {
 		t.Error("an agent reviewing")
 	}
-	if gw.count("POST /api/catalog/federated") != 1 {
+	if gw.count("POST /api/v1/catalog/federated") != 1 {
 		t.Error("an agent's add reached the gateway")
 	}
 }
@@ -90,11 +90,11 @@ const registryVersions = `{"versions":[{"version":"1.2.0","packages":[{"registry
 
 func TestCatalogRegistry(t *testing.T) {
 	gw := a2aGateway(t, routeFns{
-		"GET /api/catalog/registry": jsonReply(200, `{"items":[{"name":"io.acme/files","description":"Files","version":"1.2.0","status":"active"}],"nextCursor":"n"}`),
-		"GET /api/catalog/registry/io.acme/files/versions": func(_ *packServer, w http.ResponseWriter, r *http.Request) {
+		"GET /api/v1/catalog/registry": jsonReply(200, `{"items":[{"name":"io.acme/files","description":"Files","version":"1.2.0","status":"active"}],"nextCursor":"n"}`),
+		"GET /api/v1/catalog/registry/io.acme/files/versions": func(_ *packServer, w http.ResponseWriter, r *http.Request) {
 			jsonReply(200, registryVersions)(nil, w, r)
 		},
-		"POST /api/catalog/registry/install": jsonReply(201, `{"upstreamId":"up_1","status":"pending_pin"}`),
+		"POST /api/v1/catalog/registry/install": jsonReply(201, `{"upstreamId":"up_1","status":"pending_pin"}`),
 	})
 	if out, err := runCommand(t, CatalogCmd(), "registry", "search", "files", "--source", "official", "--cursor", "c"); err != nil || !strings.Contains(out, "io.acme/files") || !strings.Contains(out, "More: --cursor n") {
 		t.Errorf("search: %v\n%s", err, out)
@@ -107,7 +107,7 @@ func TestCatalogRegistry(t *testing.T) {
 	if err != nil || !strings.Contains(out, "Installed io.acme/files as up_1 (pending_pin)") {
 		t.Fatalf("install: %v\n%s", err, out)
 	}
-	if b := gw.body("POST /api/catalog/registry/install", 0); b["name"] != "io.acme/files" || b["version"] != "1.2.0" || b["remote"] != true || b["source"] != "registry" {
+	if b := gw.body("POST /api/v1/catalog/registry/install", 0); b["name"] != "io.acme/files" || b["version"] != "1.2.0" || b["remote"] != true || b["source"] != "registry" {
 		t.Errorf("install body = %v", b)
 	}
 	if _, err := runCommand(t, CatalogCmd(), "registry", "install", "io.acme/files", "--remote", "--package"); err == nil {
@@ -123,7 +123,7 @@ func TestCatalogRegistry(t *testing.T) {
 			t.Errorf("wrap output lacks %q:\n%s", want, out)
 		}
 	}
-	if gw.count("POST /api/catalog/registry/install") != 1 {
+	if gw.count("POST /api/v1/catalog/registry/install") != 1 {
 		t.Error("--wrap installed on the gateway")
 	}
 	out, err = runCommand(t, CatalogCmd(), "registry", "install", "io.acme/files@1.1.0", "--wrap")
@@ -162,8 +162,8 @@ func TestWrapCommandRefusesWhatCannotBeQuotedSafely(t *testing.T) {
 }
 
 func TestRegistryWrapOfARemoteOnlyServer(t *testing.T) {
-	a2aGateway(t, routeFns{"GET /api/catalog/registry/acme/remote/versions": jsonReply(200, `{"versions":[{"version":"1.0.0","remotes":[{"url":"https://mcp.acme.example/mcp"}]}]}`),
-		"GET /api/catalog/registry/acme/bad/versions": jsonReply(200, `{"versions":[{"version":"1.0.0","remotes":[{"url":"http://mcp.acme.example/mcp"}],"packages":[{"registryType":"npm","identifier":"x y"}]}]}`)})
+	a2aGateway(t, routeFns{"GET /api/v1/catalog/registry/acme/remote/versions": jsonReply(200, `{"versions":[{"version":"1.0.0","remotes":[{"url":"https://mcp.acme.example/mcp"}]}]}`),
+		"GET /api/v1/catalog/registry/acme/bad/versions": jsonReply(200, `{"versions":[{"version":"1.0.0","remotes":[{"url":"http://mcp.acme.example/mcp"}],"packages":[{"registryType":"npm","identifier":"x y"}]}]}`)})
 	out, err := runCommand(t, CatalogCmd(), "registry", "install", "acme/remote", "--wrap")
 	if err != nil || !strings.Contains(out, "zuano mcp install remote --url https://mcp.acme.example/mcp --firewall") {
 		t.Errorf("remote: %v\n%s", err, out)

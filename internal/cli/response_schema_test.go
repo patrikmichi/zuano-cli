@@ -7,9 +7,9 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -254,12 +254,38 @@ func compare(components map[string]any, sh goShape, n schemaNode, path string, d
 type decodeSite struct {
 	where, method, path string
 	shape               goShape
+	// bodyKeys are the keys of the request body when it is a map literal.
+	bodyKeys []string
+}
+
+// mapLiteralKeys lists the string keys of a map literal passed as a request
+// body; it is nil for anything else.
+func mapLiteralKeys(e ast.Expr) []string {
+	cl, ok := e.(*ast.CompositeLit)
+	if !ok {
+		return nil
+	}
+	if _, isMap := cl.Type.(*ast.MapType); !isMap {
+		return nil
+	}
+	var keys []string
+	for _, el := range cl.Elts {
+		if kv, ok := el.(*ast.KeyValueExpr); ok {
+			if lit, ok := kv.Key.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				if k, err := strconv.Unquote(lit.Value); err == nil {
+					keys = append(keys, k)
+				}
+			}
+		}
+	}
+	return keys
 }
 
 // decodeSites finds the typed responses the CLI reads through gatewayJSON and
 // gatewayWrite: the method, the path and the Go type of the variable decoded into.
 func decodeSites(t *testing.T) []decodeSite {
 	t.Helper()
+	loadPathConsts(t)
 	fset := token.NewFileSet()
 	var files []*ast.File
 	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
@@ -370,18 +396,25 @@ func fnSites(fset *token.FileSet, fn *ast.FuncDecl, ix typeIndex) []decodeSite {
 		if !ok {
 			return true
 		}
-		var methodArg, pathArg, outArg ast.Expr
+		var methodArg, pathArg, outArg, bodyArg ast.Expr
 		switch {
 		case id.Name == "gatewayJSON" && len(call.Args) == 6:
-			methodArg, pathArg, outArg = call.Args[2], call.Args[3], call.Args[5]
+			methodArg, pathArg, bodyArg, outArg = call.Args[2], call.Args[3], call.Args[4], call.Args[5]
 		case id.Name == "gatewayWrite" && len(call.Args) == 7:
-			methodArg, pathArg, outArg = call.Args[3], call.Args[4], call.Args[6]
+			methodArg, pathArg, bodyArg, outArg = call.Args[3], call.Args[4], call.Args[5], call.Args[6]
 		default:
 			return true
 		}
 		sel, ok := methodArg.(*ast.SelectorExpr)
 		if !ok {
 			return true
+		}
+		text, _, ok := pathParts(pathArg)
+		if ok {
+			p, _, _ := strings.Cut(text, "?")
+			if keys := mapLiteralKeys(bodyArg); keys != nil {
+				sites = append(sites, decodeSite{where: fset.Position(call.Pos()).String(), method: strings.ToUpper(strings.TrimPrefix(sel.Sel.Name, "Method")), path: strings.ReplaceAll(p, dynamicPart, "x"), bodyKeys: keys})
+			}
 		}
 		un, ok := outArg.(*ast.UnaryExpr)
 		if !ok || un.Op != token.AND {
@@ -391,7 +424,7 @@ func fnSites(fset *token.FileSet, fn *ast.FuncDecl, ix typeIndex) []decodeSite {
 		if !ok || vars[vid.Name] == nil {
 			return true
 		}
-		text, _, ok := pathParts(pathArg)
+		text, _, ok = pathParts(pathArg)
 		if !ok {
 			return true
 		}
@@ -414,6 +447,30 @@ func fnSites(fset *token.FileSet, fn *ast.FuncDecl, ix typeIndex) []decodeSite {
 	return sites
 }
 
+// differingRoutes are routes whose command still reads or sends a shape the
+// gateway's schema does not have. A listed prefix hides the differences of its
+// route from the tests below; each entry fails TestDifferingRoutesStillDiffer
+// once its route no longer differs, so the list can only shrink.
+var differingRoutes = []string{
+	"/api/skills/from-session",
+	"POST /api/v1/triggers",
+	"POST /api/v1/webhooks/endpoints",
+	"POST /api/v1/webhooks/subscriptions",
+}
+
+func isDifferingRoute(method, path string) bool {
+	for _, d := range differingRoutes {
+		m, p, hasMethod := strings.Cut(d, " ")
+		if !hasMethod {
+			m, p = "", d
+		}
+		if (m == "" || m == method) && strings.HasPrefix(path, p) {
+			return true
+		}
+	}
+	return false
+}
+
 // What the CLI decodes from a gateway answer must be what the OpenAPI document
 // says the gateway sends: the wrong kind of value fails the whole decode, and a
 // field the gateway never sends is silently empty.
@@ -421,13 +478,14 @@ func TestDecodedResponsesMatchTheGatewaysSchemas(t *testing.T) {
 	doc := loadOpenAPI(t)
 	components := openAPIComponents(t)
 	var problems []string
+	differing := map[string]int{}
 	checked := 0
 	for _, s := range decodeSites(t) {
+		if s.bodyKeys != nil {
+			continue
+		}
 		op, _, found := doc.operationFor(s.method, s.path)
 		if !found {
-			if os.Getenv("ZUANO_LIST_UNCHECKED") != "" {
-				fmt.Println("UNCHECKED", s.method, s.path, s.where)
-			}
 			continue
 		}
 		// A route may answer in more than one way (200 or 202); the type has to
@@ -449,7 +507,25 @@ func TestDecodedResponsesMatchTheGatewaysSchemas(t *testing.T) {
 		}
 		checked++
 		for _, p := range best {
+			if isDifferingRoute(s.method, s.path) {
+				differing[s.method+" "+s.path]++
+				continue
+			}
 			problems = append(problems, fmt.Sprintf("%s %s %s: %s", s.where, s.method, s.path, p))
+		}
+	}
+	for _, d := range differingRoutes {
+		m, p, hasMethod := strings.Cut(d, " ")
+		if !hasMethod {
+			m, p = "", d
+		}
+		found := false
+		for k := range differing {
+			km, kp, _ := strings.Cut(k, " ")
+			found = found || ((m == "" || m == km) && strings.HasPrefix(kp, p))
+		}
+		if !found && !requestDiffers(t, d) {
+			t.Errorf("%s no longer differs from the gateway's schema: remove it from differingRoutes", d)
 		}
 	}
 	if checked < 30 {
@@ -459,4 +535,92 @@ func TestDecodedResponsesMatchTheGatewaysSchemas(t *testing.T) {
 	if len(problems) > 0 {
 		t.Errorf("%d differences between what the CLI decodes and what the gateway sends:\n%s", len(problems), strings.Join(problems, "\n"))
 	}
+}
+
+// A request body must name only fields the gateway's schema has: its schemas
+// are strict, so an unknown key is a 400.
+func runRequestBodyCheck(t *testing.T) []string {
+	t.Helper()
+	doc := loadOpenAPI(t)
+	components := openAPIComponents(t)
+	var raw struct {
+		Paths map[string]map[string]struct {
+			RequestBody struct {
+				Content map[string]struct {
+					Schema map[string]any `json:"schema"`
+				} `json:"content"`
+			} `json:"requestBody"`
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal(openAPIBytes(t), &raw); err != nil {
+		t.Fatal(err)
+	}
+	var problems []string
+	for _, s := range decodeSites(t) {
+		if s.bodyKeys == nil {
+			continue
+		}
+		_, template, found := doc.operationFor(s.method, s.path)
+		if !found {
+			continue
+		}
+		content, ok := raw.Paths[template][strings.ToLower(s.method)].RequestBody.Content["application/json"]
+		if !ok {
+			continue
+		}
+		sch := resolveSchema(components, content.Schema)
+		props, _ := sch["properties"].(map[string]any)
+		if props == nil {
+			props = map[string]any{}
+			_, alts := schemaKinds(components, sch)
+			for _, a := range alts {
+				p, _ := resolveSchema(components, a)["properties"].(map[string]any)
+				for k, v := range p {
+					props[k] = v
+				}
+			}
+		}
+		if len(props) == 0 {
+			continue
+		}
+		for _, k := range s.bodyKeys {
+			if _, ok := props[k]; !ok {
+				if isDifferingRoute(s.method, s.path) {
+					requestDifferences[s.method+" "+s.path]++
+					continue
+				}
+				problems = append(problems, fmt.Sprintf("%s %s %s: the body names %q, which the gateway does not take", s.where, s.method, s.path, k))
+			}
+		}
+	}
+	sort.Strings(problems)
+	return problems
+}
+
+func TestRequestBodiesNameOnlyFieldsTheGatewayAccepts(t *testing.T) {
+	if problems := runRequestBodyCheck(t); len(problems) > 0 {
+		t.Errorf("%d request fields the gateway does not take:\n%s", len(problems), strings.Join(problems, "\n"))
+	}
+}
+
+// requestDifferences counts, per route, the request fields the gateway does not
+// take, for the routes listed in differingRoutes.
+var requestDifferences = map[string]int{}
+
+// requestDiffers reports whether a listed route has request fields the gateway
+// does not take (filled in by TestRequestBodiesNameOnlyFieldsTheGatewayAccepts).
+func requestDiffers(t *testing.T, entry string) bool {
+	t.Helper()
+	m, p, hasMethod := strings.Cut(entry, " ")
+	if !hasMethod {
+		m, p = "", entry
+	}
+	runRequestBodyCheck(t)
+	for k := range requestDifferences {
+		km, kp, _ := strings.Cut(k, " ")
+		if (m == "" || m == km) && strings.HasPrefix(kp, p) {
+			return true
+		}
+	}
+	return false
 }

@@ -15,7 +15,7 @@ import (
 	"github.com/patrikmichi/zuano-cli/internal/textsafe"
 )
 
-const catalogAPI = "/api/catalog"
+const catalogAPI = "/api/v1/catalog"
 
 // CatalogCmd returns `zuano catalog`: one view of the services an agent can
 // use, whether built in, written by your organisation, federated from another

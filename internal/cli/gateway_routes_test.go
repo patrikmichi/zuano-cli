@@ -35,15 +35,10 @@ func gatewayRoutes(t *testing.T) []gatewayRoute {
 	return routes
 }
 
-// requireServedByGateway fails for every request the CLI made that the
-// gateway has no route for.
-func requireServedByGateway(t *testing.T, ps *packServer) {
-	t.Helper()
-	routes := gatewayRoutes(t)
-	ps.mu.Lock()
-	defer ps.mu.Unlock()
+// unservedHits are the "METHOD /path" hits the route table has no route for.
+func unservedHits(routes []gatewayRoute, hits []string) []string {
 	var missing []string
-	for hit := range ps.hits {
+	for _, hit := range hits {
 		method, path, _ := strings.Cut(hit, " ")
 		served := false
 		for _, r := range routes {
@@ -57,6 +52,20 @@ func requireServedByGateway(t *testing.T, ps *packServer) {
 		}
 	}
 	sort.Strings(missing)
+	return missing
+}
+
+// requireServedByGateway fails for every request the CLI made that the
+// gateway has no route for.
+func requireServedByGateway(t *testing.T, ps *packServer) {
+	t.Helper()
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	hits := make([]string, 0, len(ps.hits))
+	for hit := range ps.hits {
+		hits = append(hits, hit)
+	}
+	missing := unservedHits(gatewayRoutes(t), hits)
 	if len(missing) > 0 {
 		t.Errorf("the gateway serves no route for: %s", strings.Join(missing, ", "))
 	}
@@ -76,6 +85,25 @@ func TestGatewayRouteTableMatchesRoutesTheCLIDependsOn(t *testing.T) {
 		if !found {
 			t.Errorf("the route table has no %s", want)
 		}
+	}
+	// The gateway answers an unknown address under /api with a JSON 404; the
+	// table must not list that catch-all, or every made-up route would pass.
+	for _, gone := range []string{"GET /api/marketplace/manifest", "GET /api/marketplace/plugin/a/b", "GET /api/org/usage", "GET /api/made-up", "POST /api/made-up/route", "GET /api/me/nothing-here"} {
+		method, path, _ := strings.Cut(gone, " ")
+		for _, r := range routes {
+			if r.method == method && r.pattern.MatchString(path) {
+				t.Errorf("the route table serves %s", gone)
+			}
+		}
+	}
+}
+
+func TestRouteGuardFailsForARouteTheGatewayDoesNotServe(t *testing.T) {
+	routes := gatewayRoutes(t)
+	made := []string{"GET /api/v1/made-up-route", "POST /api/made-up", "GET /api/marketplace/does/not/exist", "DELETE /api/me/sessions/x/y"}
+	real := []string{"GET /api/me/sessions", "GET /api/v1/recipes/rcp_1/stats", "POST /api/v1/recipes/rcp_1:rebase"}
+	if got := unservedHits(routes, append(append([]string{}, made...), real...)); strings.Join(got, ",") != "DELETE /api/me/sessions/x/y,GET /api/marketplace/does/not/exist,GET /api/v1/made-up-route,POST /api/made-up" {
+		t.Errorf("unserved = %v", got)
 	}
 }
 

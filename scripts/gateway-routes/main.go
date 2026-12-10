@@ -24,6 +24,14 @@ var (
 	group    = regexp.MustCompile(`/\([^/]+\)`)
 )
 
+// onlyNotFound reports a route file whose every handler answers apiNotFound:
+// the catch-alls that give an unknown address a JSON 404. They serve nothing,
+// and listing them would make every /api/x/... address look served.
+func onlyNotFound(src string) bool {
+	handlers := len(exported.FindAllString(src, -1)) + len(reexport.FindAllString(src, -1))
+	return handlers > 0 && strings.Count(src, "apiNotFound()") == handlers
+}
+
 func routes(gateway string) ([]string, error) {
 	seen := map[string]bool{}
 	base := filepath.Join(gateway, "app")
@@ -35,6 +43,9 @@ func routes(gateway string) ([]string, error) {
 			src, err := os.ReadFile(path)
 			if err != nil {
 				return err
+			}
+			if onlyNotFound(string(src)) {
+				return nil
 			}
 			rel, err := filepath.Rel(base, filepath.Dir(path))
 			if err != nil {

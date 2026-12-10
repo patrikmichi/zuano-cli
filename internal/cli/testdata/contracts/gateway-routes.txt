@@ -127,9 +127,7 @@ DELETE /api/v1/workflows/installations/{}/preapprovals/{}
 DELETE /api/v1/workflows/studio/drafts/{}/lock
 DELETE /api/v1/workflows/studio/drafts/{}/samples/{}
 DELETE /api/v1/workflows/{}/shadow
-DELETE /api/{}
 DELETE /api/{}/mcp
-DELETE /api/{}/{*}
 GET /api/a2a/agents
 GET /api/a2a/agents/{}
 GET /api/a2a/agents/{}/card
@@ -778,9 +776,7 @@ GET /api/v1/workflows/{}/steps
 GET /api/v1/workflows/{}/verdicts
 GET /api/version
 GET /api/webhooks/in/{}
-GET /api/{}
 GET /api/{}/mcp
-GET /api/{}/{*}
 GET /m/{}/agent-plugins/{}/marketplace.json
 GET /m/{}/claude/{}/marketplace.json
 GET /m/{}/cursor/mcp/{}
@@ -843,8 +839,6 @@ PATCH /api/v1/workflows/installations/{}
 PATCH /api/v1/workflows/intel-settings
 PATCH /api/v1/workflows/settings
 PATCH /api/v1/workflows/{}/eval-suites/{}
-PATCH /api/{}
-PATCH /api/{}/{*}
 POST /api/a2a/agents
 POST /api/a2a/agents/{}/changes/{}/decide
 POST /api/a2a/agents/{}/disable
@@ -1320,10 +1314,8 @@ POST /api/v1/workflows/{}/recommendations
 POST /api/v1/workflows/{}/recommendations/{}/{}
 POST /api/v1/workflows/{}/runs
 POST /api/webhooks/in/{}
-POST /api/{}
 POST /api/{}/call
 POST /api/{}/mcp
-POST /api/{}/{*}
 POST /m/{}/git/{*}
 PUT /api/a2a/agents/{}/client-keys
 PUT /api/a2a/agents/{}/credential
@@ -1404,5 +1396,3 @@ PUT /api/v1/workflows/installations/{}/pin
 PUT /api/v1/workflows/studio/drafts/{}
 PUT /api/v1/workflows/studio/drafts/{}/lock
 PUT /api/v1/workflows/{}/shadow
-PUT /api/{}
-PUT /api/{}/{*}

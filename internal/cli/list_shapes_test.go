@@ -112,3 +112,22 @@ func TestGatewayStatusError_PrefersTheMessageOverTheCode(t *testing.T) {
 		}
 	}
 }
+
+// A page's next_cursor is a string while more follow, and null on the last.
+func TestWebhooksList_FollowsNextCursorAndReadsTriggersAsItems(t *testing.T) {
+	approvalsGateway(t, handlers{
+		"GET /api/v1/webhooks/endpoints":           reply(200, `{"items":[{"id":"whe_one","status":"active","name":"github"}],"next_cursor":"c2"}`),
+		"GET /api/v1/webhooks/endpoints?cursor=c2": reply(200, `{"items":[{"id":"whe_two","status":"active","name":"stripe"}],"next_cursor":null}`),
+		"GET /api/v1/webhooks/triggers":            reply(200, `{"items":[{"id":"wtr_a","name":"triage","enabled":true}],"next_cursor":null}`),
+		"GET /api/v1/webhooks/subscriptions":       reply(200, `{"items":[],"next_cursor":null}`),
+	})
+	out, err := runCommand(t, WebhooksCmd(), "list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Endpoints (2)", "whe_one", "whe_two", "Triggers (1)", "wtr_a"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}

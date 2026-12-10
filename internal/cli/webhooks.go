@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/patrikmichi/zuano-cli/internal/client"
 	"github.com/patrikmichi/zuano-cli/internal/textsafe"
 )
 
@@ -88,12 +90,12 @@ func webhooksListCmd() *cobra.Command {
 			for _, part := range []struct {
 				name, key string
 				dst       *[]webhookRow
-			}{{"endpoints", "items", &doc.Endpoints}, {"triggers", "triggers", &doc.Triggers}, {"subscriptions", "items", &doc.Subscriptions}} {
-				var page map[string][]webhookRow
-				if _, err := gatewayJSON(cmd.Context(), c, http.MethodGet, webhooksAPI+"/"+part.name, nil, &page); err != nil {
+			}{{"endpoints", "items", &doc.Endpoints}, {"triggers", "items", &doc.Triggers}, {"subscriptions", "items", &doc.Subscriptions}} {
+				rows, err := listWebhookRows(cmd.Context(), c, webhooksAPI+"/"+part.name)
+				if err != nil {
 					return err
 				}
-				*part.dst = page[part.key]
+				*part.dst = rows
 			}
 			out := cmd.OutOrStdout()
 			if f.jsonOut {
@@ -107,6 +109,35 @@ func webhooksListCmd() *cobra.Command {
 	}
 	f.bind(cmd, "Print endpoints, triggers and subscriptions as one JSON document")
 	return cmd
+}
+
+// listWebhookRows reads every page of one collection: each answers
+// {items, next_cursor}, with the cursor null on the last page. A page of
+// triggers under the older "triggers" key is read too.
+func listWebhookRows(ctx context.Context, c *client.Client, path string) ([]webhookRow, error) {
+	var rows []webhookRow
+	seen := map[string]bool{}
+	next := ""
+	for {
+		target := path
+		if next != "" {
+			target += "?cursor=" + url.QueryEscape(next)
+		}
+		var page struct {
+			Items      []webhookRow `json:"items"`
+			Triggers   []webhookRow `json:"triggers"`
+			NextCursor *string      `json:"next_cursor"`
+		}
+		if _, err := gatewayJSON(ctx, c, http.MethodGet, target, nil, &page); err != nil {
+			return nil, err
+		}
+		rows = append(append(rows, page.Items...), page.Triggers...)
+		if page.NextCursor == nil || *page.NextCursor == "" || seen[*page.NextCursor] {
+			return rows, nil
+		}
+		seen[*page.NextCursor] = true
+		next = *page.NextCursor
+	}
 }
 
 // webhookRow holds the fields the list shows; the JSON output keeps the rest.

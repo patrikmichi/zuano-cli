@@ -25,6 +25,12 @@ Each signed response carries:
 | `X-Skill-Scan-Verdict` | base64 of the scan-verdict JSON object |
 | `X-Skill-Version` | the version signed |
 | `X-Skill-Catalog-Id` | the id signed |
+| `X-Skill-Files-Sha256` | only when the version has supporting files: the hash of their list, which is then part of the signed document as `files_sha256` |
+
+Both routes sign `files_sha256` the same way. zuano checks it on both: a hash
+that is added, dropped or changed after signing fails the signature, with files
+or without. `skill install` then fetches and verifies the list; `agent install`
+takes a single Markdown agent and does not fetch supporting files.
 
 ## What is signed
 

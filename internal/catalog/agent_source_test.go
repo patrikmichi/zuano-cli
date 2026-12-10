@@ -2,9 +2,13 @@ package catalog
 
 import (
 	"archive/tar"
+	"crypto/ed25519"
+	"encoding/base64"
 	"errors"
+	"github.com/patrikmichi/zuano-cli/internal/signing"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -341,5 +345,50 @@ func TestFetchAgent_IdentityContractMismatchRejected(t *testing.T) {
 				t.Fatal("mismatched download returned an installable agent")
 			}
 		})
+	}
+}
+
+// The resources route signs the supporting-files hash the way the skills route
+// does, when there are files. The signature must cover it: a header that was
+// added, changed or dropped after signing fails, with files or without.
+func TestFetchAgent_SignatureCoversTheSupportingFilesHash(t *testing.T) {
+	priv, key := signingFixture()
+	bundle := simpleAgentBundle(t, "reviewer")
+	const filesHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	serve := func(signedFiles, sentFiles string) Doer {
+		payload := `{"id":"res_agent123","sha256":"` + sha256HexOf(bundle) + `","verdict":` + gatewayVerdictJSON + `,"version":"1.0.0"}`
+		if signedFiles != "" {
+			payload = `{"files_sha256":"` + signedFiles + `","id":"res_agent123","sha256":"` + sha256HexOf(bundle) + `","verdict":` + gatewayVerdictJSON + `,"version":"1.0.0"}`
+		}
+		return newFakeGateway(t, func(w http.ResponseWriter, r *http.Request) {
+			h := w.Header()
+			h.Set("X-Resource-Type", "agent")
+			h.Set(headerCatalogID, "res_agent123")
+			h.Set(headerVersion, "1.0.0")
+			h.Set(headerContentSha256, sha256HexOf(bundle))
+			h.Set(headerScanVerdict, base64.StdEncoding.EncodeToString([]byte(shuffledVerdictJSON)))
+			if sentFiles != "" {
+				h.Set(headerFilesSha256, sentFiles)
+			}
+			h.Set(signing.HeaderSignature, base64.StdEncoding.EncodeToString(ed25519.Sign(priv, []byte(payload))))
+			h.Set(signing.HeaderKeyID, key.KID)
+			_, _ = w.Write(bundle)
+		})
+	}
+	pol := WithSigning(signing.Policy{Keys: []signing.Key{key}, Require: true}, nil)
+	for name, tc := range map[string]struct {
+		signed, sent string
+		ok           bool
+	}{
+		"no files":               {"", "", true},
+		"files, signed and sent": {filesHash, filesHash, true},
+		"files hash dropped":     {filesHash, "", false},
+		"files hash added":       {"", filesHash, false},
+		"files hash swapped":     {filesHash, strings.Repeat("a", 64), false},
+	} {
+		_, err := FetchAgent(serve(tc.signed, tc.sent), "res_agent123", "1.0.0", "", pol)
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

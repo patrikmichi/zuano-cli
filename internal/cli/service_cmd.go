@@ -62,8 +62,12 @@ type IntegrationsResponse struct {
 	Next string `json:"next,omitempty"`
 }
 
-// maxIntegrationPages bounds how many pages one list follows.
-const maxIntegrationPages = 20
+// maxIntegrationPages bounds how many pages one list follows: at 100 services
+// a page, far more than any catalogue holds.
+const maxIntegrationPages = 200
+
+// integrationsWarnings receives the notice that a list ended before its last page.
+var integrationsWarnings io.Writer = os.Stderr
 
 // fetchIntegrations calls the always-on GET /api/integrations discovery endpoint and returns the full service+tool catalog (with descriptions and input schemas) for the calling principal. At thousands of services that is large: a caller that needs the services only asks fetchServiceList, one that needs one service's tools fetchService.
 func fetchIntegrations(c *client.Client, parents ...context.Context) (*IntegrationsResponse, error) {
@@ -119,6 +123,9 @@ func fetchIntegrationsAt(c *client.Client, query string, parents ...context.Cont
 		}
 		out.Services = append(out.Services, more.Services...)
 		out.Next = more.Next
+	}
+	if out.Next != "" {
+		fmt.Fprintf(integrationsWarnings, "warning: the gateway's service list is incomplete: %d of %d services were read before the list stopped\n", len(out.Services), out.ServiceCount)
 	}
 	return out, nil
 }

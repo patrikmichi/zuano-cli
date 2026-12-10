@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -455,5 +456,61 @@ func TestSearchUsesTheRestRouteAndReportsItsRefusals(t *testing.T) {
 	}
 	if len(paths) != 2 {
 		t.Errorf("paths = %v", paths)
+	}
+}
+
+func TestAListThatEndsBeforeItsLastPageSaysSo(t *testing.T) {
+	for name, nextOf := range map[string]func(from int) string{
+		"endless":         func(from int) string { return strconv.Itoa(from + 1) },
+		"repeated cursor": func(int) string { return "same" },
+	} {
+		var requests int
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests++
+			from, _ := strconv.Atoi(r.URL.Query().Get("cursor"))
+			jsonHandler(http.StatusOK, map[string]any{"ok": true, "serviceCount": 5000, "toolCount": 0, "next": nextOf(from), "services": []map[string]any{{"id": "svc" + strconv.Itoa(requests), "name": "S", "accessible": true}}})(w, r)
+		}))
+		withAPIKeyGateway(t, srv)
+		var warned strings.Builder
+		old := integrationsWarnings
+		integrationsWarnings = &warned
+		info, err := fetchServiceList(testClient(t))
+		integrationsWarnings = old
+		srv.Close()
+		if err != nil || info == nil || info.Next == "" {
+			t.Fatalf("%s: %+v, %v", name, info, err)
+		}
+		if !strings.Contains(warned.String(), "incomplete") || !strings.Contains(warned.String(), "of 5000") {
+			t.Errorf("%s: no warning: %q", name, warned.String())
+		}
+		if name == "endless" && (requests != maxIntegrationPages || len(info.Services) != maxIntegrationPages) {
+			t.Errorf("%d requests, %d services, want %d", requests, len(info.Services), maxIntegrationPages)
+		}
+		if name != "endless" && requests > 3 {
+			t.Errorf("%s: %d requests", name, requests)
+		}
+	}
+}
+
+func TestACompleteListSaysNothing(t *testing.T) {
+	g := &narrowingGateway{page: 1}
+	withAPIKeyGateway(t, g.serve(t, true))
+	var warned strings.Builder
+	old := integrationsWarnings
+	integrationsWarnings = &warned
+	defer func() { integrationsWarnings = old }()
+	if _, err := fetchServiceList(testClient(t)); err != nil || warned.Len() != 0 {
+		t.Errorf("%v %q", err, warned.String())
+	}
+}
+
+func TestSearchWithoutACredentialIsTheLoginError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		jsonHandler(http.StatusUnauthorized, map[string]any{"error": "unauthorized"})(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	withAPIKeyGateway(t, srv)
+	if _, err := runCommand(t, SearchCmd(), "invoice"); err == nil || !errors.Is(err, errTokenRevoked) {
+		t.Errorf("err = %v", err)
 	}
 }

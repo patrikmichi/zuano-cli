@@ -8,6 +8,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -19,17 +20,24 @@ import (
 var (
 	exported = regexp.MustCompile(`export\s+(?:async\s+function|const)\s+(GET|POST|PUT|PATCH|DELETE)\b`)
 	reexport = regexp.MustCompile(`export\s*\{[^}]*\b(GET|POST|PUT|PATCH|DELETE)\b`)
-	catchAll = regexp.MustCompile(`\[\.\.\.\w+\]`)
-	param    = regexp.MustCompile(`\[\w+\]`)
-	group    = regexp.MustCompile(`/\([^/]+\)`)
+	// reexportBlock is the whole braces of an export list, and method a verb in it.
+	reexportBlock = regexp.MustCompile(`export\s*\{[^}]*\}`)
+	method        = regexp.MustCompile(`\b(?:GET|POST|PUT|PATCH|DELETE)\b`)
+	catchAll      = regexp.MustCompile(`\[\.\.\.\w+\]`)
+	param         = regexp.MustCompile(`\[\w+\]`)
+	group         = regexp.MustCompile(`/\([^/]+\)`)
 )
+
+// notFoundHandler is one handler that only answers apiNotFound, bare or
+// wrapped in the observability helper: export const GET = w('/x', () => apiNotFound());
+var notFoundHandler = regexp.MustCompile(`export\s+const\s+(?:GET|POST|PUT|PATCH|DELETE)\s*=\s*(?:\w+\([^()]*?,\s*)?\(\)\s*=>\s*apiNotFound\(\)\)?\s*;`)
 
 // onlyNotFound reports a route file whose every handler answers apiNotFound:
 // the catch-alls that give an unknown address a JSON 404. They serve nothing,
 // and listing them would make every /api/x/... address look served.
 func onlyNotFound(src string) bool {
-	handlers := len(exported.FindAllString(src, -1)) + len(reexport.FindAllString(src, -1))
-	return handlers > 0 && strings.Count(src, "apiNotFound()") == handlers
+	rest := notFoundHandler.ReplaceAllString(src, "")
+	return rest != src && !exported.MatchString(rest) && !reexport.MatchString(rest)
 }
 
 func routes(gateway string) ([]string, error) {
@@ -55,9 +63,12 @@ func routes(gateway string) ([]string, error) {
 			p = catchAll.ReplaceAllString(p, "{*}")
 			p = param.ReplaceAllString(p, "{}")
 			p = group.ReplaceAllString(p, "")
-			for _, re := range []*regexp.Regexp{exported, reexport} {
-				for _, m := range re.FindAllStringSubmatch(string(src), -1) {
-					seen[m[1]+" "+p] = true
+			for _, m := range exported.FindAllStringSubmatch(string(src), -1) {
+				seen[m[1]+" "+p] = true
+			}
+			for _, block := range reexportBlock.FindAllString(string(src), -1) {
+				for _, m := range method.FindAllString(block, -1) {
+					seen[m+" "+p] = true
 				}
 			}
 			return nil
@@ -74,36 +85,44 @@ func routes(gateway string) ([]string, error) {
 	return out, nil
 }
 
-func main() {
-	gateway := flag.String("gateway", "", "path of the gateway checkout (the directory holding app/)")
-	fixture := flag.String("out", "internal/cli/testdata/contracts/gateway-routes.txt", "the route list")
-	check := flag.Bool("check", false, "compare instead of writing")
-	flag.Parse()
+func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
+
+// run writes or checks the route list and returns the exit status.
+func run(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("gateway-routes", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	gateway := fs.String("gateway", "", "path of the gateway checkout (the directory holding app/)")
+	fixture := fs.String("out", "internal/cli/testdata/contracts/gateway-routes.txt", "the route list")
+	check := fs.Bool("check", false, "compare instead of writing")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
 	if *gateway == "" {
-		fmt.Fprintln(os.Stderr, "gateway-routes: -gateway is required")
-		os.Exit(2)
+		fmt.Fprintln(stderr, "gateway-routes: -gateway is required")
+		return 2
 	}
 	list, err := routes(*gateway)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "gateway-routes:", err)
-		os.Exit(1)
+		fmt.Fprintln(stderr, "gateway-routes:", err)
+		return 1
 	}
 	want := strings.Join(list, "\n") + "\n"
 	if !*check {
 		if err := os.WriteFile(*fixture, []byte(want), 0o644); err != nil {
-			fmt.Fprintln(os.Stderr, "gateway-routes:", err)
-			os.Exit(1)
+			fmt.Fprintln(stderr, "gateway-routes:", err)
+			return 1
 		}
-		fmt.Printf("wrote %d routes to %s\n", len(list), *fixture)
-		return
+		fmt.Fprintf(stdout, "wrote %d routes to %s\n", len(list), *fixture)
+		return 0
 	}
 	have, err := os.ReadFile(*fixture)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "gateway-routes:", err)
-		os.Exit(1)
+		fmt.Fprintln(stderr, "gateway-routes:", err)
+		return 1
 	}
 	if string(have) != want {
-		fmt.Fprintf(os.Stderr, "gateway-routes: %s is out of date; run: go run ./scripts/gateway-routes -gateway %s\n", *fixture, *gateway)
-		os.Exit(1)
+		fmt.Fprintf(stderr, "gateway-routes: %s is out of date; run: go run ./scripts/gateway-routes -gateway %s\n", *fixture, *gateway)
+		return 1
 	}
+	return 0
 }

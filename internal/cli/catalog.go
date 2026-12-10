@@ -633,14 +633,6 @@ func regShowCmd() *cobra.Command {
 	return cmd
 }
 
-func pathEscapeKeepSlash(name string) string {
-	parts := strings.Split(name, "/")
-	for i, p := range parts {
-		parts[i] = url.PathEscape(p)
-	}
-	return strings.Join(parts, "/")
-}
-
 var packageToken = regexp.MustCompile(`^[A-Za-z0-9@._/+:=~^-]+$`)
 
 // wrapCommand turns a registry package into the command that starts it, or

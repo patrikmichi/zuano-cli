@@ -157,7 +157,7 @@ const dynamicPart = "\x00"
 func (r gatewayRoute) matches(path string, prefix bool) bool {
 	want := strings.Split(strings.Trim(r.path, "/"), "/")
 	have := strings.Split(strings.Trim(path, "/"), "/")
-	if len(have) > len(want) && !(len(want) > 0 && want[len(want)-1] == "{*}") {
+	if len(have) > len(want) && (len(want) == 0 || want[len(want)-1] != "{*}") {
 		return false
 	}
 	if len(have) < len(want) && !prefix {

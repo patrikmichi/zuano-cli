@@ -142,7 +142,7 @@ func gatewayPathUses(t *testing.T) []routeUse {
 				return true
 			}
 			text, dyn, ok := pathParts(e)
-			if !ok || !(strings.HasPrefix(text, "/api/") || text == "/api") {
+			if !ok || (!strings.HasPrefix(text, "/api/") && text != "/api") {
 				return true
 			}
 			ast.Inspect(e, func(sub ast.Node) bool {

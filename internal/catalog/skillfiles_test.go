@@ -26,7 +26,6 @@ type filesGateway struct {
 	listPath map[string]string // overrides the path a file is served under
 	// tamper hooks
 	signWithoutFiles bool
-	listHeaderHash   string
 	breakFile        string
 	listBody         string
 }

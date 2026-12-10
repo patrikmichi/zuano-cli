@@ -263,6 +263,7 @@ GET /api/chat/link/{}/start
 GET /api/chat/slack/oauth/callback
 GET /api/chat/teams/app-package
 GET /api/chat/teams/consent/callback
+GET /api/chatgpt/mcp
 GET /api/cli/authorize
 GET /api/cli/device/complete
 GET /api/cli/oauth-callback
@@ -377,6 +378,7 @@ GET /api/cron/workflow-metrics-rollup
 GET /api/cron/workflow-recommend
 GET /api/cron/workflow-verify-due
 GET /api/dashboard
+GET /api/directory/mcp
 GET /api/directory/md/[{*}]
 GET /api/evals/baselines/{}/{}
 GET /api/evals/ci/github/installations
@@ -941,6 +943,7 @@ POST /api/chat/slack/install
 POST /api/chat/slack/interactivity
 POST /api/chat/teams/connect
 POST /api/chat/teams/messages
+POST /api/chatgpt/mcp
 POST /api/ci/token
 POST /api/cli/device/code
 POST /api/cli/device/lookup
@@ -967,6 +970,7 @@ POST /api/compliance/schedules
 POST /api/connections/keys
 POST /api/connections/request-access
 POST /api/csp-report
+POST /api/directory/mcp
 POST /api/discord/call
 POST /api/dlp/approvals/{}/reveal
 POST /api/dlp/findings/{}/feedback

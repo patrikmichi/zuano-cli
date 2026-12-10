@@ -243,7 +243,7 @@ func TestContract_NetworkRequestsMatchTheOpenAPI(t *testing.T) {
 		"GET " + base + "/net_1":                       jsonReply(200, networkSummaryDoc),
 		"POST " + base:                                 jsonReply(201, `{"network":`+networkDoc+`}`),
 		"DELETE " + base + "/net_1":                    jsonReply(200, `{"deleted":true}`),
-		"POST " + base + "/net_1/enrollment-tokens":    jsonReply(201, `{"id":"ent_1","token":"nxt_ABCDEFGH23456","maxUses":3,"requireApproval":true,"expiresAt":"2026-10-16T11:00:00Z","install":{"linux":"enroll","debian":"apt"}}`),
+		"POST " + base + "/net_1/enrollment-tokens":    jsonReply(201, `{"id":"ent_1","token":"nxt_exampleexample","maxUses":3,"requireApproval":true,"expiresAt":"2026-10-16T11:00:00Z","install":{"linux":"enroll","debian":"apt"}}`),
 		"GET " + base + "/net_1/agents":                jsonReply(200, networkAgents),
 		"POST " + base + "/net_1/agents/nag_1/approve": jsonReply(200, `{"ok":true}`),
 		"POST " + base + "/net_1/agents/nag_1/rotate":  jsonReply(200, `{"ok":true}`),

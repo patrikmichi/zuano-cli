@@ -423,3 +423,21 @@ func TestApprovalsWait_HTTPFailuresExitOne(t *testing.T) {
 		t.Errorf("exit %d, err %v", exitCodeOf(err), err)
 	}
 }
+
+// The gateway lists the channels an approval was announced in as plain
+// strings, and the CLI's own earlier fixtures used objects; both decode.
+func TestApprovalsListAndShow_ReadTheChannelsTheGatewaySends(t *testing.T) {
+	record := `{"approval_id":"apr_1","status":"pending","service":"stripe","tool":"create_refund","risk":"destructive","args_digest":"d","requester":"dev@example.com","reason":"risk","created_at":"2026-10-16T12:00:00.000Z","expires_at":"2026-10-16T12:15:00.000Z","notified":["inbox","slack"],"chat":{"posted":1,"failed":0}}`
+	approvalsGateway(t, map[string]func(http.ResponseWriter, map[string]any){
+		"GET /api/approvals?status=pending": reply(200, `{"approvals":[`+record+`]}`),
+		"GET /api/approvals/apr_1":          reply(200, `{"approval":`+record+`}`),
+	})
+	out, err := runCommand(t, ApprovalsCmd(), "list")
+	if err != nil || !strings.Contains(out, "apr_1") {
+		t.Fatalf("list: %q %v", out, err)
+	}
+	out, err = runCommand(t, ApprovalsCmd(), "show", "apr_1")
+	if err != nil || !strings.Contains(out, "Sent to:   inbox") || !strings.Contains(out, "slack") {
+		t.Errorf("show: %q %v", out, err)
+	}
+}

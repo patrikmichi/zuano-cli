@@ -763,8 +763,6 @@ func reasonSuffix(reason string) string {
 type releaseChange struct {
 	Path   string          `json:"path"`
 	Kind   string          `json:"kind"`
-	File   string          `json:"file,omitempty"`
-	Line   int             `json:"line,omitempty"`
 	Before json.RawMessage `json:"before"`
 	After  json.RawMessage `json:"after"`
 }
@@ -820,7 +818,7 @@ func fetchReleaseDiff(cmd *cobra.Command, c *client.Client, from, to string) ([]
 		case !absent(ch.Before) && absent(ch.After):
 			op = "removed"
 		}
-		change := policyfile.Change{Op: op, Kind: ch.Kind, Path: ch.Path, File: ch.File, Line: ch.Line}
+		change := policyfile.Change{Op: op, Kind: ch.Kind, Path: ch.Path}
 		if !absent(ch.Before) {
 			change.Before = string(ch.Before)
 		}

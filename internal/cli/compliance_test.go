@@ -254,7 +254,7 @@ func TestComplianceExportsSchedulesAndShares(t *testing.T) {
 		"GET /api/compliance/schedules":             jsonReply(200, `{"schedules":[{"id":"sch_1","pack":"soc2","frequency":"monthly","rangeDays":90,"recipients":["a@firm.example"]}]}`),
 		"POST /api/compliance/schedules":            jsonReply(201, `{"schedule":{"id":"sch_2"}}`),
 		"DELETE /api/compliance/schedules/sch_1":    jsonReply(200, `{}`),
-		"POST /api/compliance/exports/exp_1/shares": jsonReply(201, `{"share":{"url":"https://gw/share/compliance/tok","expiresAt":"2026-10-30"}}`),
+		"POST /api/compliance/exports/exp_1/shares": jsonReply(201, `{"share":{"id":"shr_1","expiresAt":"2026-10-30"},"token":"tok"}`),
 	})
 	if out, err := runCommand(t, ComplianceCmd(), "exports", "list"); err != nil || !strings.Contains(out, "exp_1") || !strings.Contains(out, "ready") {
 		t.Errorf("list: %q %v", out, err)
@@ -277,7 +277,7 @@ func TestComplianceExportsSchedulesAndShares(t *testing.T) {
 	if out, err := runCommand(t, ComplianceCmd(), "schedules", "create", "--pack", "soc2", "--frequency", "quarterly", "--to", "a@firm.example"); err != nil || !strings.Contains(out, "Created schedule sch_2.") {
 		t.Errorf("create: %q %v", out, err)
 	}
-	if b := ps.body("POST /api/compliance/schedules", 0); b["frequency"] != "quarterly" || b["rangeDays"] != float64(90) || b["recipients"].([]any)[0] != "a@firm.example" {
+	if b := ps.body("POST /api/compliance/schedules", 0); b["cadence"] != "quarterly" || b["frequency"] != nil || b["recipients"].([]any)[0] != "a@firm.example" {
 		t.Errorf("schedule body = %v", b)
 	}
 	if _, err := runCommand(t, ComplianceCmd(), "schedules", "create", "--pack", "soc2", "--frequency", "hourly"); err == nil {
@@ -290,10 +290,10 @@ func TestComplianceExportsSchedulesAndShares(t *testing.T) {
 		t.Error(err)
 	}
 	out, err := runCommand(t, ComplianceCmd(), "share", "exp_1", "--to", "auditor@firm.example", "--expires", "14d")
-	if err != nil || !strings.Contains(out, "https://gw/share/compliance/tok") || !strings.Contains(out, "until 2026-10-30") {
+	if err != nil || !strings.Contains(out, "/share/compliance/tok") || !strings.Contains(out, "until 2026-10-30") {
 		t.Errorf("share: %q %v", out, err)
 	}
-	if b := ps.body("POST /api/compliance/exports/exp_1/shares", 0); b["to"] != "auditor@firm.example" || b["expiresInDays"] != float64(14) {
+	if b := ps.body("POST /api/compliance/exports/exp_1/shares", 0); b["recipientEmail"] != "auditor@firm.example" || b["days"] != float64(14) {
 		t.Errorf("share body = %v", b)
 	}
 	for _, args := range [][]string{{"share", "exp_1", "--to", "nobody"}, {"share", "exp_1", "--to", "a@b.c", "--expires", "0d"}, {"share", "exp_1", "--to", "a@b.c", "--expires", "200d"}, {"share", "exp_1", "--to", "a@b.c", "--expires", "soon"}} {
@@ -320,7 +320,7 @@ func TestComplianceRegisters(t *testing.T) {
 		"GET /api/compliance/incidents":                   jsonReply(200, `{"incidents":[{"id":"inc_1","title":"Leaked key","severity":"high","status":"open","detectedAt":"2026-10-14T08:00:00Z"}]}`),
 		"GET /api/compliance/incidents/inc_1":             jsonReply(200, `{"incident":{"id":"inc_1","title":"Leaked key","services":["stripe","gmail"]}}`),
 		"POST /api/compliance/incidents":                  jsonReply(201, `{"incident":{"id":"inc_2"}}`),
-		"GET /api/compliance/dsr":                         jsonReply(200, `{"requests":[{"id":"dsr_1","kind":"erasure","subject":"x@example.com","status":"open","receivedAt":"2026-10-10","dueAt":"2026-11-09"}]}`),
+		"GET /api/compliance/dsr":                         jsonReply(200, `{"requests":[{"id":"dsr_1","type":"erasure","status":"open","receivedAt":"2026-10-10","dueAt":"2026-11-09"}]}`),
 		"POST /api/compliance/dsr":                        jsonReply(201, `{"request":{"id":"dsr_2"}}`),
 		"POST /api/compliance/dsr/dsr_1/execute":          jsonReply(200, `{"ok":true}`),
 		"POST /api/compliance/access-reviews":             jsonReply(201, `{"review":{"id":"rev_1"}}`),
@@ -349,7 +349,7 @@ func TestComplianceRegisters(t *testing.T) {
 			t.Errorf("%v accepted", args)
 		}
 	}
-	if out, err := runCommand(t, ComplianceCmd(), "dsr", "list"); err != nil || !strings.Contains(out, "x@example.com") {
+	if out, err := runCommand(t, ComplianceCmd(), "dsr", "list"); err != nil || !strings.Contains(out, "erasure") {
 		t.Errorf("dsr: %q %v", out, err)
 	}
 	if out, err := runCommand(t, ComplianceCmd(), "dsr", "create", "--kind", "access", "--subject", "x@example.com"); err != nil || !strings.Contains(out, "Recorded request dsr_2.") {
@@ -360,16 +360,28 @@ func TestComplianceRegisters(t *testing.T) {
 			t.Errorf("%v accepted", args)
 		}
 	}
-	if _, err := runCommand(t, ComplianceCmd(), "dsr", "execute", "dsr_1"); err == nil {
-		t.Error("executed without confirmation")
+	if _, err := runCommand(t, ComplianceCmd(), "dsr", "execute", "dsr_1", "--action", "erase"); err == nil {
+		t.Error("erased without confirmation")
 	}
-	if out, err := runCommand(t, ComplianceCmd(), "dsr", "execute", "dsr_1", "--yes"); err != nil || !strings.Contains(out, "dsr_1: execute done.") {
+	if out, err := runCommand(t, ComplianceCmd(), "dsr", "execute", "dsr_1", "--action", "erase", "--yes"); err != nil || !strings.Contains(out, "dsr_1: erase done.") {
 		t.Errorf("execute: %q %v", out, err)
+	}
+	if b := ps.body("POST /api/compliance/dsr/dsr_1/execute", 0); b["action"] != "erase" {
+		t.Errorf("execute body = %v", b)
+	}
+	if _, err := runCommand(t, ComplianceCmd(), "dsr", "execute", "dsr_1", "--action", "complete"); err == nil {
+		t.Error("completed without an outcome")
+	}
+	if _, err := runCommand(t, ComplianceCmd(), "dsr", "execute", "dsr_1", "--action", "bogus"); err == nil {
+		t.Error("an unknown step")
+	}
+	if _, err := runCommand(t, ComplianceCmd(), "dsr", "execute", "dsr_1", "--action", "complete", "--outcome", "sent the data"); err != nil {
+		t.Errorf("complete: %v", err)
 	}
 	if out, err := runCommand(t, ComplianceCmd(), "access-review", "start", "--scope", "group:grp_1", "--due-days", "7"); err != nil || !strings.Contains(out, "Started review rev_1") {
 		t.Errorf("start: %q %v", out, err)
 	}
-	if b := ps.body("POST /api/compliance/access-reviews", 0); b["scope"] != "group:grp_1" || b["dueDays"] != float64(7) {
+	if b := ps.body("POST /api/compliance/access-reviews", 0); b["scope"].(map[string]any)["kind"] != "group" || b["scope"].(map[string]any)["group"] != "grp_1" || b["dueAt"] == nil || b["title"] == "" {
 		t.Errorf("review body = %v", b)
 	}
 	if _, err := runCommand(t, ComplianceCmd(), "access-review", "start", "--scope", "everyone"); err == nil {

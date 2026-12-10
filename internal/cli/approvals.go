@@ -95,6 +95,23 @@ type notifiedChannel struct {
 	At      string `json:"at"`
 }
 
+// UnmarshalJSON reads a channel the way the gateway lists it, as its name, and
+// the longer form with a target and a delivery state.
+func (n *notifiedChannel) UnmarshalJSON(raw []byte) error {
+	var name string
+	if json.Unmarshal(raw, &name) == nil {
+		*n = notifiedChannel{Channel: name}
+		return nil
+	}
+	type plain notifiedChannel
+	var p plain
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return err
+	}
+	*n = notifiedChannel(p)
+	return nil
+}
+
 // sanitized returns the record with control characters removed from every
 // text field, since the gateway's values are printed on a terminal.
 func (a approvalRecord) sanitized() approvalRecord {

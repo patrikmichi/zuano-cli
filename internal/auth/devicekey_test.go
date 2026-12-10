@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"github.com/patrikmichi/zuano-cli/internal/config"
+	"github.com/zalando/go-keyring"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -140,5 +143,23 @@ func TestExchangeCodeSendsAProofAndTheKeyType(t *testing.T) {
 	}
 	if header.Get("DPoP") == "" || (form != "software" && form != "hardware") {
 		t.Errorf("DPoP header %q, key type %q", header.Get("DPoP"), form)
+	}
+}
+
+func TestDeviceLogin_FailsAndNamesTheFileStoreWhenTheSessionCannotBeSaved(t *testing.T) {
+	withTempHome(t)
+	var header http.Header
+	var body map[string]any
+	srv := deviceGatewayWithTokenType(t, "Bearer", 200, "", &header, &body)
+	keyring.MockInitWithError(errors.New("no secret service"))
+	t.Cleanup(keyring.MockInit)
+
+	var out bytes.Buffer
+	_, err := DeviceLogin(context.Background(), srv.URL, keychain.ProfileHuman, &out)
+	if err == nil || !strings.Contains(err.Error(), "ZUANO_CREDENTIAL_STORE=file") {
+		t.Fatalf("err = %v", err)
+	}
+	if got, _ := config.ResolveEmail(); got != "" && os.Getenv("ZUANO_EMAIL") == "" {
+		t.Errorf("the login email was recorded for a session that was not saved: %q", got)
 	}
 }

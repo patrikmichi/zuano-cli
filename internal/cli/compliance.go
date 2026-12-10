@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -381,7 +382,7 @@ func downloadVolume(cmd *cobra.Command, address, dest string) error {
 func complianceExportsCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "exports", Short: "List, show and delete exports"}
 	list := listCommand("list", "List exports, newest first", "/api/compliance/exports", "exports", "No exports.",
-		[]column{{"EXPORT", "id"}, {"PACK", "pack"}, {"FROM", "from"}, {"TO", "to"}, {"STATUS", "status"}, {"EXPIRES", "expiresAt"}}, nil)
+		[]column{{"EXPORT", "id"}, {"PACK", "pack"}, {"FROM", "rangeFrom"}, {"TO", "rangeTo"}, {"STATUS", "status"}, {"EXPIRES", "expiresAt"}}, nil)
 	show := showCommand("show <id>", "Show one export", "/api/compliance/exports", "export")
 	cmd.AddCommand(list, show, complianceDeleteCmd("delete <id>", "Delete an export and its bundle now", "/api/compliance/exports"))
 	return cmd
@@ -426,14 +427,14 @@ func complianceDeleteCmd(use, short, path string) *cobra.Command {
 func complianceSchedulesCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "schedules", Short: "Export on a schedule"}
 	list := listCommand("list", "List scheduled exports", "/api/compliance/schedules", "schedules", "No schedules.",
-		[]column{{"SCHEDULE", "id"}, {"PACK", "pack"}, {"FREQUENCY", "frequency"}, {"RANGE DAYS", "rangeDays"}, {"SHARED WITH", "recipients"}}, nil)
+		[]column{{"SCHEDULE", "id"}, {"PACK", "pack"}, {"CADENCE", "cadence"}, {"SHARED WITH", "recipients"}, {"ENABLED", "enabled"}, {"NEXT RUN", "nextRunAt"}}, nil)
 	var f approvalFlags
 	var pack, frequency string
-	var rangeDays int
 	var recipients []string
 	create := &cobra.Command{
-		Use:   "create --pack soc2 --frequency monthly [--range-days 90] [--to auditor@firm.example]",
-		Short: "Create a scheduled export, optionally shared with an auditor",
+		Use:   "create --pack soc2 --frequency monthly --to auditor@firm.example",
+		Short: "Create a scheduled export, shared with an auditor each time",
+		Long:  "Each run exports the whole calendar period before it (the previous month, quarter or year) and sends it to every --to address.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := refuseAgentChange(brand.Cmd("compliance schedules create")); err != nil {
@@ -443,9 +444,12 @@ func complianceSchedulesCmd() *cobra.Command {
 				return errors.New("--pack is required, such as soc2")
 			}
 			switch frequency {
-			case "weekly", "monthly", "quarterly":
+			case "monthly", "quarterly", "yearly":
 			default:
-				return fmt.Errorf("invalid --frequency %q: use weekly, monthly or quarterly", textsafe.Clean(frequency))
+				return fmt.Errorf("invalid --frequency %q: use monthly, quarterly or yearly", textsafe.Clean(frequency))
+			}
+			if len(recipients) == 0 {
+				return errors.New("--to is required: the address of the person each export is sent to")
 			}
 			c, err := approvalsClient(f.gatewayURL)
 			if err != nil {
@@ -456,7 +460,7 @@ func complianceSchedulesCmd() *cobra.Command {
 					ID string `json:"id"`
 				} `json:"schedule"`
 			}
-			raw, err := gatewayWrite(cmd, c, f.jsonOut, http.MethodPost, "/api/compliance/schedules", map[string]any{"pack": pack, "frequency": frequency, "rangeDays": rangeDays, "recipients": recipients}, &res)
+			raw, err := gatewayWrite(cmd, c, f.jsonOut, http.MethodPost, "/api/compliance/schedules", map[string]any{"pack": pack, "cadence": frequency, "recipients": recipients}, &res)
 			if err != nil {
 				return err
 			}
@@ -470,9 +474,8 @@ func complianceSchedulesCmd() *cobra.Command {
 	}
 	f.bind(create, "Print the response body unchanged")
 	create.Flags().StringVar(&pack, "pack", "", "The pack, such as soc2")
-	create.Flags().StringVar(&frequency, "frequency", "monthly", "weekly, monthly or quarterly")
-	create.Flags().IntVar(&rangeDays, "range-days", 90, "Days each export covers")
-	create.Flags().StringArrayVar(&recipients, "to", nil, "An auditor to share each export with, by email; repeatable")
+	create.Flags().StringVar(&frequency, "frequency", "monthly", "monthly, quarterly or yearly")
+	create.Flags().StringArrayVar(&recipients, "to", nil, "An auditor to send each export to, by email; repeatable (1 to 20)")
 	cmd.AddCommand(list, create, complianceDeleteCmd("delete <id>", "Delete a schedule", "/api/compliance/schedules"))
 	return cmd
 }
@@ -495,8 +498,8 @@ the bundle, so send it only to that person.`,
 				return errors.New("--to must be an email address")
 			}
 			d, err := parseDays(expires)
-			if err != nil || d < 24*time.Hour || d > 90*24*time.Hour {
-				return fmt.Errorf("invalid --expires %q: use 1d to 90d", textsafe.Clean(expires))
+			if err != nil || d < 24*time.Hour || d > 30*24*time.Hour {
+				return fmt.Errorf("invalid --expires %q: use 1d to 30d", textsafe.Clean(expires))
 			}
 			c, err := approvalsClient(f.gatewayURL)
 			if err != nil {
@@ -504,11 +507,11 @@ the bundle, so send it only to that person.`,
 			}
 			var res struct {
 				Share struct {
-					URL       string `json:"url"`
 					ExpiresAt string `json:"expiresAt"`
 				} `json:"share"`
+				Token string `json:"token"`
 			}
-			raw, err := gatewayWrite(cmd, c, f.jsonOut, http.MethodPost, "/api/compliance/exports/"+url.PathEscape(args[0])+"/shares", map[string]any{"to": to, "expiresInDays": int(d.Hours() / 24)}, &res)
+			raw, err := gatewayWrite(cmd, c, f.jsonOut, http.MethodPost, "/api/compliance/exports/"+url.PathEscape(args[0])+"/shares", map[string]any{"recipientEmail": to, "days": int(d.Hours() / 24)}, &res)
 			if err != nil {
 				return err
 			}
@@ -516,7 +519,11 @@ the bundle, so send it only to that person.`,
 				printRaw(cmd.OutOrStdout(), raw)
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Share link for %s, valid until %s:\n  %s\n", textsafe.Clean(to), textsafe.Clean(res.Share.ExpiresAt), textsafe.Clean(res.Share.URL))
+			if res.Token == "" {
+				return errors.New("the gateway did not return the link's token")
+			}
+			link := strings.TrimRight(c.GatewayURL, "/") + "/share/compliance/" + url.PathEscape(res.Token)
+			fmt.Fprintf(cmd.OutOrStdout(), "Share link for %s, valid until %s:\n  %s\nThe gateway also emails the link to that address.\n", textsafe.Clean(to), textsafe.Clean(res.Share.ExpiresAt), textsafe.Clean(link))
 			return nil
 		},
 	}
@@ -595,11 +602,11 @@ func complianceIncidentsCmd() *cobra.Command {
 func complianceDSRCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "dsr", Short: "The register of data subject requests"}
 	list := listCommand("list", "List requests", "/api/compliance/dsr", "requests", "No requests.",
-		[]column{{"REQUEST", "id"}, {"KIND", "kind"}, {"SUBJECT", "subject"}, {"STATUS", "status"}, {"RECEIVED", "receivedAt"}, {"DUE", "dueAt"}}, nil)
+		[]column{{"REQUEST", "id"}, {"TYPE", "type"}, {"STATUS", "status"}, {"RECEIVED", "receivedAt"}, {"DUE", "dueAt"}, {"OVERDUE", "overdue"}}, nil)
 	var f approvalFlags
 	var kind, subject string
 	create := &cobra.Command{
-		Use:   "create --kind access|erasure|rectification|portability --subject EMAIL",
+		Use:   "create --kind access|erasure|rectification|restriction|portability|objection --subject EMAIL",
 		Short: "Record a data subject request",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -607,9 +614,9 @@ func complianceDSRCmd() *cobra.Command {
 				return err
 			}
 			switch kind {
-			case "access", "erasure", "rectification", "portability":
+			case "access", "erasure", "rectification", "restriction", "portability", "objection":
 			default:
-				return fmt.Errorf("invalid --kind %q: use access, erasure, rectification or portability", textsafe.Clean(kind))
+				return fmt.Errorf("invalid --kind %q: use access, erasure, rectification, restriction, portability or objection", textsafe.Clean(kind))
 			}
 			if !strings.Contains(subject, "@") {
 				return errors.New("--subject must be the person's email address")
@@ -623,7 +630,7 @@ func complianceDSRCmd() *cobra.Command {
 					ID string `json:"id"`
 				} `json:"request"`
 			}
-			raw, err := gatewayWrite(cmd, c, f.jsonOut, http.MethodPost, "/api/compliance/dsr", map[string]any{"kind": kind, "subject": subject}, &res)
+			raw, err := gatewayWrite(cmd, c, f.jsonOut, http.MethodPost, "/api/compliance/dsr", map[string]any{"type": kind, "subjectEmail": subject}, &res)
 			if err != nil {
 				return err
 			}
@@ -636,9 +643,73 @@ func complianceDSRCmd() *cobra.Command {
 		},
 	}
 	f.bind(create, "Print the response body unchanged")
-	create.Flags().StringVar(&kind, "kind", "", "access, erasure, rectification or portability")
+	create.Flags().StringVar(&kind, "kind", "", "access, erasure, rectification, restriction, portability or objection")
 	create.Flags().StringVar(&subject, "subject", "", "The person's email address")
-	cmd.AddCommand(list, create, complianceActionCmd("execute <id>", "Carry out a request: export the person's data or erase it (needs a passkey confirmation)", "/api/compliance/dsr", "execute", "This carries out the request now; an erasure cannot be undone."))
+	cmd.AddCommand(list, create, complianceDSRStepCmd())
+	return cmd
+}
+
+// dsrActions are the steps the gateway takes a data subject request through.
+var dsrActions = []string{"verify", "erase", "sync", "extend", "complete", "reject"}
+
+func complianceDSRStepCmd() *cobra.Command {
+	var f approvalFlags
+	var action, outcome, reason string
+	var yes bool
+	cmd := &cobra.Command{
+		Use:   "execute <id> --action verify|erase|sync|extend|complete|reject",
+		Short: "Move a request one step: verify the person, erase their data, check progress, extend, complete or reject it",
+		Long: `verify confirms the person's identity, erase starts the erasure (needs a
+passkey confirmation and cannot be undone), sync re-reads its progress, extend
+uses the extra time the law allows, and complete (--outcome) or reject
+(--reason) closes the request.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := refuseAgentChange(brand.Cmd("compliance dsr execute")); err != nil {
+				return err
+			}
+			if !slices.Contains(dsrActions, action) {
+				return fmt.Errorf("--action is required: use %s", strings.Join(dsrActions, ", "))
+			}
+			body := map[string]any{"action": action}
+			switch action {
+			case "complete":
+				if strings.TrimSpace(outcome) == "" {
+					return errors.New("complete needs --outcome, what was done")
+				}
+				body["outcome"] = outcome
+			case "reject":
+				if strings.TrimSpace(reason) == "" {
+					return errors.New("reject needs --reason")
+				}
+				body["reason"] = reason
+			}
+			c, err := approvalsClient(f.gatewayURL)
+			if err != nil {
+				return err
+			}
+			if action == "erase" {
+				if err := confirmOrYes(cmd, yes, fmt.Sprintf("Erase the data for request %s? It cannot be undone.", textsafe.Clean(args[0]))); err != nil {
+					return err
+				}
+			}
+			raw, err := gatewayWrite(cmd, c, f.jsonOut, http.MethodPost, "/api/compliance/dsr/"+url.PathEscape(args[0])+"/execute", body, nil)
+			if err != nil {
+				return err
+			}
+			if f.jsonOut {
+				printRaw(cmd.OutOrStdout(), raw)
+				return nil
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s: %s done.\n", textsafe.Clean(args[0]), action)
+			return nil
+		},
+	}
+	f.bind(cmd, "Print the response body unchanged")
+	cmd.Flags().StringVar(&action, "action", "", "verify, erase, sync, extend, complete or reject")
+	cmd.Flags().StringVar(&outcome, "outcome", "", "With complete: what was done")
+	cmd.Flags().StringVar(&reason, "reason", "", "With reject: why")
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Erase without asking")
 	return cmd
 }
 
@@ -681,7 +752,7 @@ func complianceActionCmd(use, short, path, action, warning string) *cobra.Comman
 func complianceAccessReviewCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "access-review", Short: "Run an access review campaign for evidence"}
 	var f approvalFlags
-	var scope string
+	var scope, title string
 	var dueDays int
 	start := &cobra.Command{
 		Use:   "start [--scope all|admins|agents|group:<id>] [--due-days 14]",
@@ -694,6 +765,21 @@ func complianceAccessReviewCmd() *cobra.Command {
 			if scope != "all" && scope != "admins" && scope != "agents" && !strings.HasPrefix(scope, "group:") {
 				return fmt.Errorf("invalid --scope %q: use all, admins, agents or group:<id>", textsafe.Clean(scope))
 			}
+			kind, group := map[string]string{"all": "all_members", "admins": "admins", "agents": "agents"}[scope], ""
+			if kind == "" {
+				kind, group = "group", strings.TrimPrefix(scope, "group:")
+			}
+			scopeBody := map[string]any{"kind": kind}
+			if group != "" {
+				scopeBody["group"] = group
+			}
+			if title == "" {
+				title = "Access review " + time.Now().UTC().Format("2006-01-02")
+			}
+			if dueDays < 1 {
+				return errors.New("--due-days must be at least 1")
+			}
+			dueAt := time.Now().UTC().AddDate(0, 0, dueDays).Format("2006-01-02")
 			c, err := approvalsClient(f.gatewayURL)
 			if err != nil {
 				return err
@@ -703,7 +789,7 @@ func complianceAccessReviewCmd() *cobra.Command {
 					ID string `json:"id"`
 				} `json:"review"`
 			}
-			raw, err := gatewayWrite(cmd, c, f.jsonOut, http.MethodPost, "/api/compliance/access-reviews", map[string]any{"scope": scope, "dueDays": dueDays}, &res)
+			raw, err := gatewayWrite(cmd, c, f.jsonOut, http.MethodPost, "/api/compliance/access-reviews", map[string]any{"title": title, "scope": scopeBody, "dueAt": dueAt}, &res)
 			if err != nil {
 				return err
 			}
@@ -718,6 +804,7 @@ func complianceAccessReviewCmd() *cobra.Command {
 	f.bind(start, "Print the response body unchanged")
 	start.Flags().StringVar(&scope, "scope", "all", "Who is reviewed: all, admins, agents or group:<id>")
 	start.Flags().IntVar(&dueDays, "due-days", 14, "Days reviewers have")
+	start.Flags().StringVar(&title, "title", "", "The campaign's name (default: Access review and today's date)")
 	status := showCommand("status <id>", "Show a campaign's progress", "/api/compliance/access-reviews", "review")
 	apply := complianceActionCmd("apply <id>", "Carry out the revocations the reviewers decided (needs a passkey confirmation)", "/api/compliance/access-reviews", "apply", "Roles, grants and keys the reviewers revoked are removed now.")
 	cmd.AddCommand(start, status, apply)

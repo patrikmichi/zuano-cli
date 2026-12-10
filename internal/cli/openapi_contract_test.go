@@ -119,6 +119,8 @@ func templateRegexp(template string) *regexp.Regexp {
 
 // operationFor finds the operation a request addresses.
 func (d openAPIDocument) operationFor(method, requestPath string) (openAPIOperation, string, bool) {
+	var best openAPIOperation
+	bestTemplate := ""
 	for template, ops := range d.Paths {
 		op, ok := ops[strings.ToLower(method)]
 		if !ok {
@@ -132,11 +134,13 @@ func (d openAPIDocument) operationFor(method, requestPath string) (openAPIOperat
 		if err != nil || !strings.HasPrefix(requestPath, base.Path+"/") {
 			continue
 		}
-		if templateRegexp(template).MatchString(strings.TrimPrefix(requestPath, base.Path)) {
-			return op, template, true
+		// A literal path beats a template that would also match it
+		// (/agents/devices over /agents/{id}).
+		if templateRegexp(template).MatchString(strings.TrimPrefix(requestPath, base.Path)) && (bestTemplate == "" || len(pathParameter.ReplaceAllString(template, "")) > len(pathParameter.ReplaceAllString(bestTemplate, ""))) {
+			best, bestTemplate = op, template
 		}
 	}
-	return openAPIOperation{}, "", false
+	return best, bestTemplate, bestTemplate != ""
 }
 
 // problems lists how a request differs from the operation it addresses.

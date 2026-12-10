@@ -48,6 +48,13 @@ type TokenData struct {
 	ExpiresAt int64 `json:"expires_at,omitempty"`
 }
 
+// storeSet and storeGet are the credential store's write and read; tests
+// replace them.
+var (
+	storeSet = backendSet
+	storeGet = backendGet
+)
+
 // WriteToken stores a token in the OS keychain, keyed by BOTH the gateway
 // identity it was issued for and the account email — a session must never
 // be readable, and therefore never usable, against any other gateway.
@@ -88,12 +95,15 @@ func WriteProfileToken(profile Profile, gatewayOrigin, email string, data TokenD
 	if err != nil {
 		return fmt.Errorf("marshal token: %w", err)
 	}
-	if err := backendSet(serviceName, accountKey(profile, gatewayOrigin, email), string(raw)); err != nil {
-		return fmt.Errorf(
-			"could not store token in system keychain for %s@%s: %w\n"+
-				"On Linux, ensure a D-Bus session and gnome-keyring or kwallet is running, or set "+StoreEnv+"=file to keep credentials in owner-only files",
-			email, gatewayOrigin, err,
-		)
+	account := accountKey(profile, gatewayOrigin, email)
+	hint := "On Linux, ensure a D-Bus session and gnome-keyring or kwallet is running, or set " + StoreEnv + "=file to keep credentials in owner-only files"
+	if err := storeSet(serviceName, account, string(raw)); err != nil {
+		return fmt.Errorf("could not store token in system keychain for %s@%s: %w\n%s", email, gatewayOrigin, err, hint)
+	}
+	// Some keychain services accept a write and keep nothing; a login that
+	// cannot be read back is not a login.
+	if got, err := storeGet(serviceName, account); err != nil || got != string(raw) {
+		return fmt.Errorf("the session for %s@%s was written to the system keychain but could not be read back\n%s", email, gatewayOrigin, hint)
 	}
 	return nil
 }

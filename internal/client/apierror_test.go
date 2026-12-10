@@ -329,6 +329,11 @@ func TestAReadOnlyKeyRefusalSaysHowToGetAKeyThatMayChangeThings(t *testing.T) {
 			t.Errorf("%q lacks %q", err.Error(), want)
 		}
 	}
+	// The code alone is enough, whatever the wording.
+	c = refusalServer(t, 403, nil, `{"error":"rest_read_only","message":"changes need a wider key"}`)
+	if _, err := c.Get("/x"); !errors.As(err, &ro) {
+		t.Errorf("the code was not recognised: %v", err)
+	}
 	// Another 403 is not taken for it.
 	c = refusalServer(t, 403, nil, `{"error":"forbidden","message":"not your project"}`)
 	if _, err := c.Get("/x"); errors.As(err, &ro) {

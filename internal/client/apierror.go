@@ -32,6 +32,10 @@ const (
 	ExitNotSignedIn = 5
 )
 
+// codeRestReadOnly is the code of a key that may read the REST API but not
+// change anything there.
+const codeRestReadOnly = "rest_read_only"
+
 // maxErrorBody bounds how much of a refusal body is read to classify it.
 const maxErrorBody = 64 << 10
 
@@ -336,7 +340,7 @@ func refusalOf(resp *http.Response) error {
 	switch {
 	case (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) && b.Error == codeStepUpRequired:
 		return &StepUpRequiredError{Action: b.StepUp.Action, Digest: b.StepUp.Digest, RequestID: id}
-	case resp.StatusCode == http.StatusForbidden && strings.Contains(b.Message, "read-only on the REST API") && strings.Contains(b.Message, "rest:write"):
+	case resp.StatusCode == http.StatusForbidden && (b.Error == codeRestReadOnly || strings.Contains(b.Message, "read-only on the REST API") && strings.Contains(b.Message, "rest:write")):
 		return &ReadOnlyKeyError{RequestID: id}
 	case resp.StatusCode == http.StatusUnauthorized && b.Error == codeReauthRequired:
 		return &ReauthRequiredError{}

@@ -239,3 +239,66 @@ func TestSearchShowsRecipesAndSkillsWhenNoToolMatched(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
+
+// A gateway for thousands of services sends no tools in the list: connectors
+// reads the list without tools, and finds a service by a tool's name through
+// the gateway's own search.
+func TestConnectorsListsWithoutToolsAndFindsByToolNameThroughSearch(t *testing.T) {
+	var queries, searched []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/integrations":
+			queries = append(queries, r.URL.RawQuery)
+			all := integrationsFixture()
+			for i := range all.Services {
+				all.Services[i].Tools = nil
+			}
+			jsonHandler(http.StatusOK, all)(w, r)
+		case "/api/mcp":
+			var req struct {
+				Method string `json:"method"`
+				Params struct {
+					Arguments map[string]any `json:"arguments"`
+				} `json:"params"`
+			}
+			b, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(b, &req)
+			if req.Method == "tools/call" {
+				searched = append(searched, req.Params.Arguments["query"].(string))
+			}
+			jsonHandler(http.StatusOK, map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{"content": []map[string]string{{"type": "text", "text": `{"tools":[{"tool":"github.list_repos","description":"d","risk":"read","readOnly":true}],"total":1}`}}}})(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	withAPIKeyGateway(t, srv)
+	out, err := runCommand(t, ConnectorsCmd(), "search", "list_repos")
+	if err != nil || !strings.Contains(out, "github") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if len(queries) != 1 || queries[0] != "tools=none" || len(searched) != 1 || searched[0] != "list_repos" {
+		t.Errorf("queries %v, searched %v", queries, searched)
+	}
+}
+
+func TestGenerateAsksForEachNamedServiceOnly(t *testing.T) {
+	var queries []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/integrations" {
+			http.NotFound(w, r)
+			return
+		}
+		queries = append(queries, r.URL.RawQuery)
+		jsonHandler(http.StatusOK, map[string]any{"ok": true, "serviceCount": 1, "toolCount": 1, "services": []map[string]any{{"id": r.URL.Query().Get("service"), "name": "X", "accessible": true, "toolCount": 1, "tools": []map[string]any{{"name": "t", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"a": map[string]any{"type": "string"}}}}}}}})(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	withAPIKeyGateway(t, srv)
+	out := t.TempDir() + "/types.ts"
+	if o, err := runCommand(t, GenerateCmd(), "--services", "clockify,github", "--no-triggers", "--lang", "ts", "--out", out); err != nil {
+		t.Fatalf("%v\n%s", err, o)
+	}
+	if strings.Join(queries, ",") != "service=clockify,service=github" {
+		t.Errorf("queries = %v", queries)
+	}
+}

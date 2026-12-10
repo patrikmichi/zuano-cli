@@ -77,3 +77,7 @@ changed their flags or their output.
   service's tools at every start. A gateway that does not narrow the answer still
   works, with the larger answer. New `zuano search <words>` ranks tools with their
   risk (`--connectors`, `--limit`, `--catalog`, `--market`, `--with`).
+- `zuano connectors` and `zuano generate` no longer read every tool of every
+  service: `connectors` lists services without tools and finds a service by a
+  tool's name through the gateway's tool search, `generate` asks for each named
+  service only, and the status probe fetches the one service it probes.

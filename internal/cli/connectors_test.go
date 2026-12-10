@@ -489,7 +489,7 @@ func TestFilterServicesRanksIDMatchesFirst(t *testing.T) {
 		{ID: "chat-bridge", Name: "Chat Bridge"},
 		{ID: "discord", Name: "Discord", Tags: []string{"chat"}},
 	}
-	got := filterServices(services, "chat", "")
+	got := filterServices(services, "chat", "", nil)
 	if len(got) != 3 || got[0].ID != "chat-bridge" || got[1].ID != "discord" || got[2].ID != "slack" {
 		t.Fatalf("ranking = %+v", got)
 	}

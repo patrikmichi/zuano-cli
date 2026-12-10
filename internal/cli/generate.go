@@ -84,23 +84,24 @@ never overwritten without --force.`,
 				}
 			}
 			if !noTools {
-				var all IntegrationsResponse
-				if _, err := gatewayJSON(ctx, c, http.MethodGet, "/api/integrations", nil, &all); err != nil {
-					return err
-				}
-				want := map[string]bool{}
-				for _, n := range names {
-					want[n] = true
-				}
 				found := map[string]bool{}
-				for _, svc := range all.Services {
-					if !want[svc.ID] {
-						continue
+				for _, n := range names {
+					one, err := fetchService(c, n, ctx)
+					if err != nil {
+						return err
 					}
-					found[svc.ID] = true
-					for _, t := range svc.Tools {
-						if t.InputSchema != nil {
-							in.Tools = append(in.Tools, codegen.Named{Key: svc.ID + "." + t.Name, Schema: t.InputSchema})
+					if one == nil {
+						return errTokenRevoked
+					}
+					for _, svc := range one.Services {
+						if svc.ID != n {
+							continue
+						}
+						found[svc.ID] = true
+						for _, t := range svc.Tools {
+							if t.InputSchema != nil {
+								in.Tools = append(in.Tools, codegen.Named{Key: svc.ID + "." + t.Name, Schema: t.InputSchema})
+							}
 						}
 					}
 				}

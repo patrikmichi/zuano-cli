@@ -39,7 +39,18 @@ type serviceLink struct {
 // in; the answer concerns the account link, not that tool.
 func fetchServiceLink(ctx context.Context, c *client.Client, svc DiscoveryService) serviceLink {
 	if len(svc.Tools) == 0 {
-		return serviceLink{Err: "no tools to probe"}
+		// The list came without tools; the probe needs one, so ask for this service's.
+		one, err := fetchService(c, svc.ID, ctx)
+		if err == nil && one != nil {
+			for _, s := range one.Services {
+				if s.ID == svc.ID {
+					svc.Tools = s.Tools
+				}
+			}
+		}
+		if len(svc.Tools) == 0 {
+			return serviceLink{Err: "no tools to probe"}
+		}
 	}
 	q := url.Values{"service": {svc.ID}, "scope": {svc.Tools[0].Name}}
 	resp, err := c.GetContext(ctx, "/api/cli/services/authorize?"+q.Encode())
@@ -211,7 +222,7 @@ func hasToken(haystack, token string) bool {
 
 // scoreService mirrors the gateway's catalog search: every query token must
 // match the service or one of its tools; id and name hits rank highest.
-func scoreService(svc DiscoveryService, tokens []string) (int, bool) {
+func scoreService(svc DiscoveryService, tokens []string, toolHit bool) (int, bool) {
 	if len(tokens) == 0 {
 		return 0, true
 	}
@@ -248,6 +259,9 @@ func scoreService(svc DiscoveryService, tokens []string) (int, bool) {
 				}
 			}
 		}
+		if best == 0 && toolHit {
+			best = 20
+		}
 		if best == 0 && (hasToken(svc.Description, tok) || hasToken(svc.Summary, tok)) {
 			best = 10
 		}
@@ -261,7 +275,7 @@ func scoreService(svc DiscoveryService, tokens []string) (int, bool) {
 
 // filterServices applies a free-text query and an optional category, best
 // matches first, then by name.
-func filterServices(services []DiscoveryService, query, category string) []DiscoveryService {
+func filterServices(services []DiscoveryService, query, category string, toolHits map[string]bool) []DiscoveryService {
 	tokens := strings.FieldsFunc(strings.ToLower(query), func(r rune) bool { return r == ' ' || r == ',' })
 	type hit struct {
 		svc   DiscoveryService
@@ -272,7 +286,7 @@ func filterServices(services []DiscoveryService, query, category string) []Disco
 		if category != "" && !strings.EqualFold(svc.Category, category) {
 			continue
 		}
-		if score, ok := scoreService(svc, tokens); ok {
+		if score, ok := scoreService(svc, tokens, toolHits[svc.ID]); ok {
 			hits = append(hits, hit{svc, score})
 		}
 	}
@@ -353,7 +367,7 @@ func runConnectors(cmd *cobra.Command, query string, f connectorsFlags) error {
 	if err != nil {
 		return err
 	}
-	info, err := fetchIntegrations(c, cmd.Context())
+	info, err := fetchServiceList(c, cmd.Context())
 	if err != nil {
 		return fmt.Errorf("connectors failed: %w", err)
 	}
@@ -365,7 +379,7 @@ func runConnectors(cmd *cobra.Command, query string, f connectorsFlags) error {
 	if f.categories {
 		return printCategories(out, info.Services, f.jsonOut)
 	}
-	matches := filterServices(info.Services, query, f.category)
+	matches := filterServices(info.Services, query, f.category, toolHitServices(cmd.Context(), c, query))
 	var links map[string]serviceLink
 	if f.status {
 		links = fetchServiceLinks(cmd.Context(), c, matches)
@@ -441,4 +455,34 @@ func printCategories(out io.Writer, services []DiscoveryService, jsonOut bool) e
 		fmt.Fprintf(tw, "%s\t%d\n", n, counts[n])
 	}
 	return tw.Flush()
+}
+
+// toolHitServices names the services the gateway's tool search finds for the
+// query by what their tools do, so a service is found by a tool's name without
+// the list carrying every tool. A search that fails finds none.
+func toolHitServices(ctx context.Context, c *client.Client, query string) map[string]bool {
+	query = strings.TrimSpace(query)
+	if query == "" || len(query) > 500 {
+		return nil
+	}
+	raw, err := gatewayToolResult(ctx, c, "search_tools", map[string]any{"query": query, "limit": maxSearchLimit, "catalog": true, "include": []string{}})
+	if err != nil {
+		return nil
+	}
+	var res searchOutcome
+	if json.Unmarshal(raw, &res) != nil {
+		return nil
+	}
+	hits := map[string]bool{}
+	for _, t := range res.Tools {
+		if svc, _, ok := strings.Cut(t.Tool, "."); ok {
+			hits[svc] = true
+		}
+	}
+	for _, t := range res.Unconnected {
+		if svc, _, ok := strings.Cut(t.Tool, "."); ok {
+			hits[svc] = true
+		}
+	}
+	return hits
 }

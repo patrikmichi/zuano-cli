@@ -7,12 +7,18 @@ from the platform, from your organisation, or are mined from its usage.
 
 | Command | |
 |---|---|
-| `zuano recipes list [--service S] [--source platform\|mined\|org] [--status S] [--query Q] [--limit N] [--cursor C]` | id, title, services, steps, pitfalls, source, status, version |
+| `zuano recipes list [--service S] [--source platform\|mined\|org] [--status S] [--query Q] [--difficulty easy\|medium\|hard] [--limit N] [--cursor C]` | id, title, services, steps, pitfalls, source, status, version |
+| `zuano recipes search <words> [--difficulty D] [--service S] [--source S] [--status S]` | `list` with the words as the query |
 | `zuano recipes show <id> [--version N] [--org ORG]` | the recipe in full, printed only when its signature checks |
 | `zuano recipes versions <id>` | the versions of a recipe with the hash of each version's content |
 | `zuano recipes diff <id> [--from N] [--to N] [--against version\|platform]` | what changed between two versions, or since the platform recipe an organisation recipe copies |
+| `zuano recipes stats <id> [--days N]` | per version, how often your organisation was offered it, read it and followed it, and how often that worked (30 days by default, 90 at most) |
+| `zuano recipes keys [--out FILE]` | the keys recipes are signed with, with fingerprints; `--out` saves them for `verify` |
+| `zuano recipes verify <recipe.json> --keys FILE [--org ORG]` | check a recipe saved with `show --json` against saved keys, with no network; exit 4 when it does not verify |
+| `zuano recipes rebase <id> --expected-version N [--resolve field=ours\|theirs]` | bring your copy of a platform recipe up to the platform's newer version; conflicting parts are listed and you choose |
+| `zuano recipes candidates list [--status S] [--platform]` | recipes proposed from your usage (an administrator's), or the platform's candidates with `--platform` |
 | `zuano recipes promote <id> [--version N]` | make it into a draft skill; prints the next commands |
-| `zuano recipes settings [--serve all\|org_only\|off]` | show or change which recipes tool search offers |
+| `zuano recipes settings [--serve all\|org_only\|off] [--mine on\|off] [--contribute on\|off]` | show or change which recipes tool search offers |
 
 `--json` prints what the gateway sent, and `--gateway-url` names the gateway.
 Recipes are read by id (`rcp_...`, as `list` shows it), not by slug.
@@ -89,7 +95,22 @@ made in the dashboard and does not retry.
 
 Without flags, `settings` prints them. `--serve` chooses which recipes tool
 search offers (`all`, only your organisation's, or none). Changing it is an
-administrator's and is audited; it is refused in an agent session (exit 10).
+administrator's and is audited; it is refused in an agent session (exit 10), and
+the gateway takes it only from a signed-in session. `--mine` switches mining of
+your own recorded usage for proposals (turning it on needs the plan feature for
+private mining). `--contribute` lets your tool-name patterns count toward
+platform recipes; when zero data retention, an enforcing data protection policy
+or an unverified organisation holds it back, `settings` says which.
+
+## Offline checks and rebase
+
+`recipes keys --out keys.json` saves the published keys; `recipes show --json`
+saves a recipe. `recipes verify recipe.json --keys keys.json` then checks the
+signature with no network, taking the key only from the file you pass. A part of
+your copy of a platform recipe that both you and the platform changed differently
+stops `recipes rebase`; it lists each part and changes nothing until you name
+`--resolve part=ours` or `part=theirs` for every one. The result is a new draft
+version, to be evaluated before it is served.
 
 ## Exit status
 

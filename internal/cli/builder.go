@@ -35,6 +35,13 @@ func builderRequest(cmd *cobra.Command, c *client.Client, jsonOut bool, method, 
 	if err != nil {
 		return nil, err
 	}
+	return builderResult(cmd, c, jsonOut, path, status, raw, out)
+}
+
+// builderResult is what builderRequest does with an answer; a command that has
+// to read a refusal's body first calls approvalsDo itself and passes the answer
+// here.
+func builderResult(cmd *cobra.Command, c *client.Client, jsonOut bool, path string, status int, raw []byte, out any) ([]byte, error) {
 	if held := pendingFromREST(status, raw); held != nil {
 		if jsonOut {
 			printRaw(cmd.OutOrStdout(), raw)

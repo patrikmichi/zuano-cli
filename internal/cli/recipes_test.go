@@ -273,8 +273,8 @@ func TestRecipesListVersionsPromoteAndSettings(t *testing.T) {
 	}
 	for name, args := range map[string][]string{
 		"bad serve":      {"settings", "--serve", "some"},
-		"withdrawn flag": {"settings", "--contribute", "off"},
-		"withdrawn mine": {"settings", "--mine", "on"},
+		"bad contribute": {"settings", "--contribute", "maybe"},
+		"bad mine":       {"settings", "--mine", "yes"},
 		"bad ref":        {"show", "a/b"},
 		"bad promote":    {"promote", "a:b"},
 	} {

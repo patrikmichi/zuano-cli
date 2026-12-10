@@ -36,7 +36,7 @@ your organisation or are mined from its usage.
 exits 4, printing none of the recipe, when it does not verify. Everything printed
 from a recipe has control and invisible characters removed.`,
 	}
-	cmd.AddCommand(recipesListCmd(), recipesShowCmd(), recipesVersionsCmd(), recipesDiffCmd(), recipesPromoteCmd(), recipesSettingsCmd())
+	cmd.AddCommand(recipesListCmd(), recipesShowCmd(), recipesVersionsCmd(), recipesDiffCmd(), recipesPromoteCmd(), recipesSettingsCmd(), recipesSearchCmd(), recipesStatsCmd(), recipesKeysCmd(), recipesVerifyCmd(), recipesRebaseCmd(), recipesCandidatesCmd())
 	return cmd
 }
 
@@ -53,7 +53,7 @@ func recipeRef(arg string) (string, error) {
 
 func recipesListCmd() *cobra.Command {
 	var f approvalFlags
-	var service, source, status, query, cursor string
+	var service, source, status, query, cursor, difficulty string
 	var limit int
 	cmd := &cobra.Command{
 		Use:   "list",
@@ -64,7 +64,7 @@ func recipesListCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			q := map[string]string{"service": service, "source": source, "status": status, "q": query, "cursor": cursor}
+			q := map[string]string{"service": service, "source": source, "status": status, "q": query, "cursor": cursor, "difficulty": difficulty}
 			if limit > 0 {
 				q["limit"] = strconv.Itoa(limit)
 			}
@@ -101,6 +101,7 @@ func recipesListCmd() *cobra.Command {
 	cmd.Flags().StringVar(&source, "source", "", "platform, mined or org")
 	cmd.Flags().StringVar(&status, "status", "", "draft, active, suspended or retired")
 	cmd.Flags().StringVar(&query, "query", "", "Words in the title or use case")
+	cmd.Flags().StringVar(&difficulty, "difficulty", "", "easy, medium or hard")
 	cmd.Flags().IntVar(&limit, "limit", 0, "Page size, at most 100")
 	cmd.Flags().StringVar(&cursor, "cursor", "", "Continue from a previous page")
 	return cmd
@@ -478,27 +479,43 @@ func diffStep(s *recipes.Step) string {
 
 func recipesSettingsCmd() *cobra.Command {
 	var f approvalFlags
-	var serve string
+	var serve, mine, contribute string
 	cmd := &cobra.Command{
 		Use:   "settings",
-		Short: "Show or change which recipes tool search offers",
+		Short: "Show or change which recipes tool search offers and how usage is mined",
 		Long: `Without flags, prints the settings. Changing them is an administrator's, is
-audited, and is refused in an agent session (exit 10).
+audited, and is refused for an agent credential (exit 10) and by the gateway for
+anything but a signed-in session.
 
-  --serve all|org_only|off   the platform's and your organisation's recipes, only
-                             your organisation's, or none`,
+  --serve all|org_only|off  the platform's and your organisation's recipes, only
+                            your organisation's, or none
+  --mine on|off             whether your own recorded usage is mined for proposals
+                            (turning it on needs a plan with private mining)
+  --contribute on|off       whether your tool-name patterns count toward platform
+                            recipes; the gateway says when something holds it back`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			changing := cmd.Flags().Changed("serve")
 			body := map[string]any{}
-			if changing {
-				if err := refuseAgentChange(brand.Cmd("recipes settings")); err != nil {
-					return err
-				}
+			if cmd.Flags().Changed("serve") {
 				if serve != "all" && serve != "org_only" && serve != "off" {
 					return errors.New("--serve must be all, org_only or off")
 				}
 				body["serveRecipes"] = serve
+			}
+			for _, o := range []struct{ flag, key, value string }{{"mine", "mineOrgPrivate", mine}, {"contribute", "contributeCrossOrg", contribute}} {
+				if !cmd.Flags().Changed(o.flag) {
+					continue
+				}
+				if o.value != "on" && o.value != "off" {
+					return fmt.Errorf("--%s must be on or off", o.flag)
+				}
+				body[o.key] = o.value == "on"
+			}
+			changing := len(body) > 0
+			if changing {
+				if err := refuseAgentChange(brand.Cmd("recipes settings")); err != nil {
+					return err
+				}
 			}
 			c, err := approvalsClient(f.gatewayURL)
 			if err != nil {
@@ -510,7 +527,10 @@ audited, and is refused in an agent session (exit 10).
 				method, payload = http.MethodPut, body
 			}
 			var doc struct {
-				ServeRecipes string `json:"serveRecipes"`
+				ServeRecipes         string  `json:"serveRecipes"`
+				MineOrgPrivate       bool    `json:"mineOrgPrivate"`
+				ContributeCrossOrg   bool    `json:"contributeCrossOrg"`
+				ContributionHeldBack *string `json:"contributionHeldBack"`
 			}
 			raw, err := builderRequest(cmd, c, f.jsonOut, method, builderAPI+"/org/recipe-settings", payload, &doc)
 			if err != nil {
@@ -521,11 +541,23 @@ audited, and is refused in an agent session (exit 10).
 				printRaw(out, raw)
 				return nil
 			}
-			fmt.Fprintf(out, "serve: %s\n", orDash(doc.ServeRecipes))
+			fmt.Fprintf(out, "serve: %s\nmine: %s\ncontribute: %s\n", orDash(doc.ServeRecipes), onOff(doc.MineOrgPrivate), onOff(doc.ContributeCrossOrg))
+			if doc.ContributionHeldBack != nil {
+				fmt.Fprintf(out, "contribution is held back: %s\n", textsafe.Clean(strings.ReplaceAll(*doc.ContributionHeldBack, "_", " ")))
+			}
 			return nil
 		},
 	}
 	f.bind(cmd, "Print the settings as JSON")
 	cmd.Flags().StringVar(&serve, "serve", "", "all, org_only or off")
+	cmd.Flags().StringVar(&mine, "mine", "", "on or off")
+	cmd.Flags().StringVar(&contribute, "contribute", "", "on or off")
 	return cmd
+}
+
+func onOff(b bool) string {
+	if b {
+		return "on"
+	}
+	return "off"
 }

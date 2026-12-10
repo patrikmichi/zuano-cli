@@ -65,3 +65,8 @@ changed their flags or their output.
   size, and the paths; nothing is written unless all match. New
   `zuano skill upload <folder>` saves a skill folder with its files. The download
   signature now covers the file list.
+- **`zuano recipes`** gains `search`, `stats`, `keys`, `verify` (check a saved
+  recipe against saved keys with no network), `rebase` and `candidates list`;
+  `list` takes `--difficulty`, and `settings` takes `--mine on|off` and
+  `--contribute on|off`. A rebase that meets a part both sides changed lists it
+  and changes nothing until you choose.

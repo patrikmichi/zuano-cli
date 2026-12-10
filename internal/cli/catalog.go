@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -38,19 +40,35 @@ session cannot add a federated catalog or install from the registry (exit 10).`,
 	return cmd
 }
 
+// catalogSource is one source's chip on a service card, as the gateway sends it.
 type catalogSource struct {
-	Source string `json:"source"`
-	Tools  int    `json:"tools"`
-	Name   string `json:"name"`
+	Source    string `json:"source"`
+	Label     string `json:"label"`
+	State     string `json:"state"`
+	Action    string `json:"action"`
+	ToolCount int    `json:"toolCount"`
+	Badge     string `json:"badge"`
 }
 
+// catalogItem is a service card: one service with every source that offers it.
 type catalogItem struct {
 	Key       string          `json:"key"`
 	Name      string          `json:"name"`
+	Category  string          `json:"category"`
 	Summary   string          `json:"summary"`
 	Sources   []catalogSource `json:"sources"`
-	Preferred string          `json:"preferred"`
+	Preferred *string         `json:"preferred"`
 }
+
+func (c catalogItem) preferred() string {
+	if c.Preferred == nil {
+		return ""
+	}
+	return *c.Preferred
+}
+
+// catalogSourceKinds are the sources the gateway lists a service under.
+var catalogSourceKinds = []string{"native", "custom", "composio", "pipedream", "zapier", "arcade", "registry"}
 
 func catalogSearchCmd() *cobra.Command {
 	var f approvalFlags
@@ -60,16 +78,17 @@ func catalogSearchCmd() *cobra.Command {
 		Short: "Find a service",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if source != "" && !map[string]bool{"native": true, "custom": true, "federated": true, "registry": true}[source] {
-				return errors.New("--source must be native, custom, federated or registry")
+			if source != "" && !slices.Contains(catalogSourceKinds, source) {
+				return fmt.Errorf("--source must be one of %s", strings.Join(catalogSourceKinds, ", "))
 			}
 			c, err := approvalsClient(f.gatewayURL)
 			if err != nil {
 				return err
 			}
 			var doc struct {
-				Items      []catalogItem `json:"items"`
-				NextCursor string        `json:"nextCursor"`
+				Cards      []catalogItem `json:"cards"`
+				Total      int           `json:"total"`
+				NextCursor *string       `json:"next_cursor"`
 			}
 			raw, err := builderRequest(cmd, c, f.jsonOut, http.MethodGet, withQuery(catalogAPI+"/browse", map[string]string{"q": args[0], "source": source, "cursor": cursor}), nil, &doc)
 			if err != nil {
@@ -80,27 +99,27 @@ func catalogSearchCmd() *cobra.Command {
 				printRaw(out, raw)
 				return nil
 			}
-			if len(doc.Items) == 0 {
+			if len(doc.Cards) == 0 {
 				fmt.Fprintln(out, "No service matches.")
 				return nil
 			}
 			var rows [][]string
-			for _, it := range doc.Items {
+			for _, it := range doc.Cards {
 				var srcs []string
 				for _, s := range it.Sources {
 					srcs = append(srcs, s.Source)
 				}
-				rows = append(rows, []string{it.Key, it.Name, strings.Join(srcs, ", "), orDash(it.Preferred)})
+				rows = append(rows, []string{it.Key, it.Name, strings.Join(srcs, ", "), orDash(it.preferred())})
 			}
 			printRows(out, []string{"SERVICE", "NAME", "SOURCES", "PREFERRED"}, rows)
-			if doc.NextCursor != "" {
-				fmt.Fprintf(out, "\nMore: --cursor %s\n", textsafe.Clean(doc.NextCursor))
+			if doc.NextCursor != nil && *doc.NextCursor != "" {
+				fmt.Fprintf(out, "\nMore: --cursor %s\n", textsafe.Clean(*doc.NextCursor))
 			}
 			return nil
 		},
 	}
 	f.bind(cmd, "Print the results as JSON")
-	cmd.Flags().StringVar(&source, "source", "", "Only this source: native, custom, federated or registry")
+	cmd.Flags().StringVar(&source, "source", "", "Only this source: native, custom, composio, pipedream, zapier, arcade or registry")
 	cmd.Flags().StringVar(&cursor, "cursor", "", "Continue from a previous page")
 	return cmd
 }
@@ -136,12 +155,12 @@ func catalogShowCmd() *cobra.Command {
 			fmt.Fprintf(out, "%s (%s)\n%s\n", textsafe.Strict(s.Name), textsafe.Clean(s.Key), textsafe.Strict(s.Summary))
 			for _, src := range s.Sources {
 				mark := " "
-				if src.Source == s.Preferred {
+				if src.Source == s.preferred() {
 					mark = "*"
 				}
-				fmt.Fprintf(out, " %s %-10s %3d tool(s)  %s\n", mark, textsafe.Clean(src.Source), src.Tools, textsafe.Strict(src.Name))
+				fmt.Fprintf(out, " %s %-10s %3d tool(s)  %-9s %s\n", mark, textsafe.Clean(src.Source), src.ToolCount, textsafe.Clean(src.State), textsafe.Strict(src.Label))
 			}
-			if s.Preferred != "" {
+			if s.preferred() != "" {
 				fmt.Fprintf(out, "(* preferred source)\n")
 			}
 			return nil
@@ -164,10 +183,27 @@ by risk, and a person reviews and accepts them in the browser with a passkey
 	return cmd
 }
 
-var vendorName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,40}$`)
+var vendorName = regexp.MustCompile(`^(composio|pipedream|zapier|arcade)$`)
 
 func fedPath(id string, rest ...string) string {
 	return catalogAPI + "/federated/" + url.PathEscape(id) + strings.Join(rest, "")
+}
+
+// fedCatalog is a vendor catalog as the gateway describes it.
+type fedCatalog struct {
+	ID             string `json:"id"`
+	Vendor         string `json:"vendor"`
+	CredentialMode string `json:"credential_mode"`
+	Status         string `json:"status"`
+	ErrorCode      string `json:"error_code"`
+	SharedNote     string `json:"shared_note"`
+	CostNote       string `json:"cost_note"`
+	Apps           []struct {
+		VendorApp        string `json:"vendor_app"`
+		UpstreamID       string `json:"upstream_id"`
+		Enabled          bool   `json:"enabled"`
+		CanonicalService string `json:"canonical_service"`
+	} `json:"apps"`
 }
 
 func fedListCmd() *cobra.Command {
@@ -182,14 +218,7 @@ func fedListCmd() *cobra.Command {
 				return err
 			}
 			var doc struct {
-				Items []struct {
-					ID     string `json:"id"`
-					Vendor string `json:"vendor"`
-					Mode   string `json:"credentialMode"`
-					Apps   int    `json:"apps"`
-					Health string `json:"health"`
-					Review int    `json:"reviewQueue"`
-				} `json:"items"`
+				Catalogs []fedCatalog `json:"catalogs"`
 			}
 			raw, err := builderRequest(cmd, c, f.jsonOut, http.MethodGet, catalogAPI+"/federated", nil, &doc)
 			if err != nil {
@@ -200,15 +229,21 @@ func fedListCmd() *cobra.Command {
 				printRaw(out, raw)
 				return nil
 			}
-			if len(doc.Items) == 0 {
+			if len(doc.Catalogs) == 0 {
 				fmt.Fprintf(out, "No federated catalogs. Add one with `%s`.\n", brand.Cmd("catalog federated add <vendor> --credential-stdin"))
 				return nil
 			}
 			var rows [][]string
-			for _, i := range doc.Items {
-				rows = append(rows, []string{i.ID, i.Vendor, orDash(i.Mode), fmt.Sprint(i.Apps), orDash(i.Health), fmt.Sprint(i.Review)})
+			for _, i := range doc.Catalogs {
+				enabled := 0
+				for _, a := range i.Apps {
+					if a.Enabled {
+						enabled++
+					}
+				}
+				rows = append(rows, []string{i.ID, i.Vendor, orDash(i.CredentialMode), orDash(i.Status), fmt.Sprint(enabled)})
 			}
-			printRows(out, []string{"ID", "VENDOR", "CREDENTIALS", "APPS", "HEALTH", "TO REVIEW"}, rows)
+			printRows(out, []string{"ID", "VENDOR", "CREDENTIALS", "STATUS", "APPS ENABLED"}, rows)
 			return nil
 		},
 	}
@@ -232,17 +267,7 @@ func fedShowCmd() *cobra.Command {
 				return err
 			}
 			var doc struct {
-				Federated struct {
-					ID     string `json:"id"`
-					Vendor string `json:"vendor"`
-					Mode   string `json:"credentialMode"`
-					Health string `json:"health"`
-					Apps   []struct {
-						App    string `json:"vendorApp"`
-						Status string `json:"status"`
-						Tools  int    `json:"tools"`
-					} `json:"apps"`
-				} `json:"federated"`
+				Catalog fedCatalog `json:"catalog"`
 			}
 			raw, err := builderRequest(cmd, c, f.jsonOut, http.MethodGet, fedPath(id), nil, &doc)
 			if err != nil {
@@ -253,14 +278,27 @@ func fedShowCmd() *cobra.Command {
 				printRaw(out, raw)
 				return nil
 			}
-			d := doc.Federated
-			fmt.Fprintf(out, "%s  %s, credentials %s, health %s\n", textsafe.Clean(d.ID), textsafe.Clean(d.Vendor), orDash(d.Mode), orDash(d.Health))
+			d := doc.Catalog
+			fmt.Fprintf(out, "%s  %s, credentials %s, status %s\n", textsafe.Clean(d.ID), textsafe.Clean(d.Vendor), orDash(textsafe.Clean(d.CredentialMode)), orDash(textsafe.Clean(d.Status)))
+			if d.ErrorCode != "" {
+				fmt.Fprintf(out, "Problem: %s\n", textsafe.Clean(d.ErrorCode))
+			}
+			if d.SharedNote != "" {
+				fmt.Fprintln(out, textsafe.Strict(d.SharedNote))
+			}
+			if d.CostNote != "" {
+				fmt.Fprintln(out, textsafe.Strict(d.CostNote))
+			}
 			var rows [][]string
 			for _, a := range d.Apps {
-				rows = append(rows, []string{a.App, a.Status, fmt.Sprint(a.Tools)})
+				state := "off"
+				if a.Enabled {
+					state = "enabled"
+				}
+				rows = append(rows, []string{a.VendorApp, state, orDash(a.CanonicalService)})
 			}
 			if len(rows) > 0 {
-				printRows(out, []string{"APP", "STATUS", "TOOLS"}, rows)
+				printRows(out, []string{"APP", "STATE", "SERVICE"}, rows)
 			}
 			return nil
 		},
@@ -288,7 +326,7 @@ at the vendor instead of one shared credential. Refused in an agent session
 				return err
 			}
 			if !vendorName.MatchString(args[0]) {
-				return fmt.Errorf("%q is not a vendor name", textsafe.Clean(args[0]))
+				return fmt.Errorf("%q is not a vendor: use composio, pipedream, zapier or arcade", textsafe.Clean(args[0]))
 			}
 			if !fromStdin && fromFile == "" {
 				return errors.New("give the credential with --credential-stdin or --from-file")
@@ -306,11 +344,11 @@ at the vendor instead of one shared credential. Refused in an agent session
 				return err
 			}
 			var doc struct {
-				Federated struct {
+				Catalog struct {
 					ID string `json:"id"`
-				} `json:"federated"`
+				} `json:"catalog"`
 			}
-			raw, err := builderRequest(cmd, c, f.jsonOut, http.MethodPost, catalogAPI+"/federated", map[string]any{"vendor": args[0], "credentials": creds, "credentialMode": mode}, &doc)
+			raw, err := builderRequest(cmd, c, f.jsonOut, http.MethodPost, catalogAPI+"/federated", map[string]any{"vendor": args[0], "credentials": creds, "credential_mode": mode}, &doc)
 			if err != nil {
 				return err
 			}
@@ -318,7 +356,7 @@ at the vendor instead of one shared credential. Refused in an agent session
 				printRaw(cmd.OutOrStdout(), raw)
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Added %s as %s (credential verified, not shown).\nPick its apps with `%s`.\n", textsafe.Clean(args[0]), textsafe.Clean(doc.Federated.ID), brand.Cmd("catalog federated enable "+doc.Federated.ID+" <app>..."))
+			fmt.Fprintf(cmd.OutOrStdout(), "Added %s as %s (credential verified, not shown).\nPick its apps with `%s`.\n", textsafe.Clean(args[0]), textsafe.Clean(doc.Catalog.ID), brand.Cmd("catalog federated enable "+doc.Catalog.ID+" <app>..."))
 			return nil
 		},
 	}
@@ -343,24 +381,56 @@ func fedEnableCmd() *cobra.Command {
 			}
 			var apps []map[string]string
 			for _, a := range args[1:] {
-				if a == "" || len(a) > 100 {
+				if a == "" || len(a) > 120 {
 					return errors.New("an app name is empty or too long")
 				}
-				apps = append(apps, map[string]string{"vendorApp": a})
+				apps = append(apps, map[string]string{"vendor_app": a})
 			}
 			c, err := approvalsClient(f.gatewayURL)
 			if err != nil {
 				return err
 			}
-			raw, err := builderRequest(cmd, c, f.jsonOut, http.MethodPost, fedPath(id, "/apps"), map[string]any{"apps": apps}, nil)
+			r, err := gatewayExchange(cmd.Context(), c, http.MethodPost, fedPath(id, "/apps"), map[string]any{"apps": apps}, nil)
 			if err != nil {
 				return err
 			}
-			if f.jsonOut {
-				printRaw(cmd.OutOrStdout(), raw)
-				return nil
+			// 422 means no app could be enabled; the answer still says why, per app.
+			var res struct {
+				Apps []struct {
+					VendorApp string `json:"vendor_app"`
+					Status    string `json:"status"`
+					Code      string `json:"code"`
+					Message   string `json:"message"`
+				} `json:"apps"`
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Enabling %d app(s). Review their tools with `%s`.\n", len(apps), brand.Cmd("catalog federated review "+id))
+			if !r.ok() && r.Status != http.StatusUnprocessableEntity {
+				return r.failure()
+			}
+			_ = json.Unmarshal(r.Body, &res)
+			out := cmd.OutOrStdout()
+			if f.jsonOut {
+				printRaw(out, r.Body)
+			} else {
+				for _, a := range res.Apps {
+					line := fmt.Sprintf("  %-24s %s", textsafe.Clean(a.VendorApp), orDash(textsafe.Clean(a.Status)))
+					if a.Message != "" {
+						line += ": " + textsafe.Clean(a.Message)
+					}
+					fmt.Fprintln(out, line)
+				}
+			}
+			enabled := 0
+			for _, a := range res.Apps {
+				if a.Status == "enabled" {
+					enabled++
+				}
+			}
+			if enabled == 0 {
+				return &ExitError{Code: 1, Msg: "no app was enabled"}
+			}
+			if !f.jsonOut {
+				fmt.Fprintf(out, "Enabled %d app(s). Review their tools with `%s`.\n", enabled, brand.Cmd("catalog federated review "+id))
+			}
 			return nil
 		},
 	}
@@ -384,6 +454,32 @@ func fedReviewCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if c, err := approvalsClient(f.gatewayURL); err == nil {
+				var review struct {
+					Counts struct {
+						Total       int `json:"total"`
+						NeedsReview int `json:"needs_review"`
+						Pending     int `json:"pending"`
+						Pinned      int `json:"pinned"`
+					} `json:"counts"`
+				}
+				if _, err := gatewayJSON(cmd.Context(), c, http.MethodGet, fedPath(id, "/review?limit=1"), nil, &review); err == nil {
+					fmt.Fprintf(cmd.OutOrStdout(), "%d tool(s): %d pending, %d pinned, %d need a closer look.\n", review.Counts.Total, review.Counts.Pending, review.Counts.Pinned, review.Counts.NeedsReview)
+				}
+			}
+			if c, err := approvalsClient(f.gatewayURL); err == nil {
+				var review struct {
+					Counts struct {
+						Total       int `json:"total"`
+						NeedsReview int `json:"needs_review"`
+						Pending     int `json:"pending"`
+						Pinned      int `json:"pinned"`
+					} `json:"counts"`
+				}
+				if _, err := gatewayJSON(cmd.Context(), c, http.MethodGet, fedPath(id, "/review?limit=1"), nil, &review); err == nil {
+					fmt.Fprintf(cmd.OutOrStdout(), "%d tool(s): %d pending, %d pinned, %d need a closer look.\n", review.Counts.Total, review.Counts.Pending, review.Counts.Pinned, review.Counts.NeedsReview)
+				}
+			}
 			return openDecisionPage(cmd, f.gatewayURL, "/catalog/federated/"+url.PathEscape(id), noBrowser, "Review and accept the tools there")
 		},
 	}
@@ -402,12 +498,41 @@ func catalogRegistryCmd() *cobra.Command {
 	return cmd
 }
 
+// registryServer is a mirrored registry entry as the gateway lists it. The
+// remotes are counts: the gateway installs from them but does not hand out
+// their addresses.
 type registryServer struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Version     string `json:"version"`
-	Source      string `json:"source"`
-	Status      string `json:"status"`
+	SourceID          string `json:"source_id"`
+	Name              string `json:"name"`
+	Version           string `json:"version"`
+	Status            string `json:"status"`
+	Title             string `json:"title"`
+	Description       string `json:"description"`
+	Remotes           int    `json:"remotes"`
+	InstallableRemote int    `json:"installable_remotes"`
+	Packages          []struct {
+		RegistryType string `json:"registry_type"`
+		Identifier   string `json:"identifier"`
+		Version      string `json:"version"`
+	} `json:"packages"`
+}
+
+// registryEntries searches the mirrored registry for q and returns the
+// entries whose name is exactly name, when name is set.
+func registryEntries(cmd *cobra.Command, c *client.Client, jsonOut bool, q, source, cursor string) ([]registryServer, string, []byte, error) {
+	var doc struct {
+		Servers    []registryServer `json:"servers"`
+		NextCursor *string          `json:"next_cursor"`
+	}
+	raw, err := builderRequest(cmd, c, jsonOut, http.MethodGet, withQuery(catalogAPI+"/registry", map[string]string{"q": q, "source": source, "cursor": cursor}), nil, &doc)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	next := ""
+	if doc.NextCursor != nil {
+		next = *doc.NextCursor
+	}
+	return doc.Servers, next, raw, nil
 }
 
 func regSearchCmd() *cobra.Command {
@@ -422,11 +547,7 @@ func regSearchCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var doc struct {
-				Items      []registryServer `json:"items"`
-				NextCursor string           `json:"nextCursor"`
-			}
-			raw, err := builderRequest(cmd, c, f.jsonOut, http.MethodGet, withQuery(catalogAPI+"/registry", map[string]string{"q": args[0], "source": source, "cursor": cursor}), nil, &doc)
+			servers, next, raw, err := registryEntries(cmd, c, f.jsonOut, args[0], source, cursor)
 			if err != nil {
 				return err
 			}
@@ -435,38 +556,25 @@ func regSearchCmd() *cobra.Command {
 				printRaw(out, raw)
 				return nil
 			}
-			if len(doc.Items) == 0 {
+			if len(servers) == 0 {
 				fmt.Fprintln(out, "No registry server matches.")
 				return nil
 			}
 			var rows [][]string
-			for _, s := range doc.Items {
+			for _, s := range servers {
 				rows = append(rows, []string{s.Name, orDash(s.Version), orDash(s.Status), s.Description})
 			}
 			printRows(out, []string{"NAME", "VERSION", "STATUS", "DESCRIPTION"}, rows)
-			if doc.NextCursor != "" {
-				fmt.Fprintf(out, "\nMore: --cursor %s\n", textsafe.Clean(doc.NextCursor))
+			if next != "" {
+				fmt.Fprintf(out, "\nMore: --cursor %s\n", textsafe.Clean(next))
 			}
 			return nil
 		},
 	}
 	f.bind(cmd, "Print the results as JSON")
-	cmd.Flags().StringVar(&source, "source", "", "A registry source: official or a private one")
+	cmd.Flags().StringVar(&source, "source", "", "A registry source id: the official one or a private one")
 	cmd.Flags().StringVar(&cursor, "cursor", "", "Continue from a previous page")
 	return cmd
-}
-
-type registryVersion struct {
-	Version  string `json:"version"`
-	Packages []struct {
-		RegistryType string   `json:"registryType"`
-		Identifier   string   `json:"identifier"`
-		RuntimeHint  string   `json:"runtimeHint"`
-		Args         []string `json:"args"`
-	} `json:"packages"`
-	Remotes []struct {
-		URL string `json:"url"`
-	} `json:"remotes"`
 }
 
 func registryName(arg string) (name, version string, err error) {
@@ -492,10 +600,7 @@ func regShowCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var doc struct {
-				Versions []registryVersion `json:"versions"`
-			}
-			raw, err := builderRequest(cmd, c, f.jsonOut, http.MethodGet, catalogAPI+"/registry/"+pathEscapeKeepSlash(name)+"/versions", nil, &doc)
+			entries, _, raw, err := registryEntries(cmd, c, f.jsonOut, name, "", "")
 			if err != nil {
 				return err
 			}
@@ -504,14 +609,22 @@ func regShowCmd() *cobra.Command {
 				printRaw(out, raw)
 				return nil
 			}
-			for _, v := range doc.Versions {
-				fmt.Fprintf(out, "%s %s\n", textsafe.Clean(name), textsafe.Clean(v.Version))
+			found := false
+			for _, v := range entries {
+				if v.Name != name {
+					continue
+				}
+				found = true
+				fmt.Fprintf(out, "%s %s (%s)\n", textsafe.Clean(name), textsafe.Clean(v.Version), orDash(textsafe.Clean(v.Status)))
 				for _, p := range v.Packages {
 					fmt.Fprintf(out, "  package  %s %s\n", textsafe.Clean(p.RegistryType), textsafe.Strict(p.Identifier))
 				}
-				for _, r := range v.Remotes {
-					fmt.Fprintf(out, "  remote   %s\n", textsafe.Strict(r.URL))
+				if v.Remotes > 0 {
+					fmt.Fprintf(out, "  remote   %d (%d installable here)\n", v.Remotes, v.InstallableRemote)
 				}
+			}
+			if !found {
+				return fmt.Errorf("the registry has no server named %s", textsafe.Clean(name))
 			}
 			return nil
 		},
@@ -563,6 +676,7 @@ func wrapCommand(registryType, identifier, version string) ([]string, error) {
 func regInstallCmd() *cobra.Command {
 	var f approvalFlags
 	var remote, pkg, wrap bool
+	var source string
 	cmd := &cobra.Command{
 		Use:   "install <name>[@version]",
 		Short: "Install a registry server on the gateway, or print how to run it behind the firewall here",
@@ -596,19 +710,45 @@ Refused in an agent session (exit 10, agent_not_allowed).`,
 			if wrap {
 				return printWrap(cmd, c, f, name, version)
 			}
-			body := map[string]any{"source": "registry", "name": name}
-			if version != "" {
-				body["version"] = version
+			entries, _, _, err := registryEntries(cmd, c, false, name, source, "")
+			if err != nil {
+				return err
 			}
+			var chosen *registryServer
+			for i := range entries {
+				e := &entries[i]
+				if e.Name == name && (version == "" || e.Version == version) {
+					if chosen != nil && source == "" && chosen.SourceID != e.SourceID {
+						return fmt.Errorf("%s is listed by more than one registry source: name one with --source", textsafe.Clean(name))
+					}
+					if chosen == nil {
+						chosen = e
+					}
+				}
+			}
+			if chosen == nil {
+				return fmt.Errorf("the registry has no server %s%s", textsafe.Clean(name), versionSuffix(version))
+			}
+			via := "package"
 			switch {
 			case remote:
-				body["remote"] = true
+				via = "remote"
 			case pkg:
-				body["package"] = true
+			case chosen.InstallableRemote > 0:
+				via = "remote"
 			}
+			body := map[string]any{"source_id": chosen.SourceID, "name": name, "version": chosen.Version, "via": via}
 			var doc struct {
-				UpstreamID string `json:"upstreamId"`
-				Status     string `json:"status"`
+				Kind       string `json:"kind"`
+				Version    string `json:"version"`
+				UpstreamID string `json:"upstream_id"`
+				Slug       string `json:"slug"`
+				Reason     string `json:"reason"`
+				Wrap       struct {
+					Command string   `json:"command"`
+					Args    []string `json:"args"`
+					Note    string   `json:"note"`
+				} `json:"wrap"`
 			}
 			raw, err := builderRequest(cmd, c, f.jsonOut, http.MethodPost, catalogAPI+"/registry/install", body, &doc)
 			if err != nil {
@@ -618,44 +758,63 @@ Refused in an agent session (exit 10, agent_not_allowed).`,
 				printRaw(cmd.OutOrStdout(), raw)
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Installed %s as %s (%s). Its tools stay hidden until they are approved in the browser.\n", textsafe.Clean(name), textsafe.Clean(doc.UpstreamID), orDash(doc.Status))
+			out := cmd.OutOrStdout()
+			if doc.Kind == "wrap" {
+				fmt.Fprintf(out, "%s cannot run on the gateway: %s\nRun it here behind the firewall:\n  %s mcp wrap --upstream %s -- %s %s\n", textsafe.Clean(name), textsafe.Clean(doc.Reason), brand.Name, registryUpstreamSlug(name), textsafe.Clean(doc.Wrap.Command), textsafe.Clean(strings.Join(doc.Wrap.Args, " ")))
+				if doc.Wrap.Note != "" {
+					fmt.Fprintln(out, textsafe.Strict(doc.Wrap.Note))
+				}
+				return nil
+			}
+			fmt.Fprintf(out, "Installed %s %s as %s (%s). Its tools stay hidden until they are approved in the browser.\n", textsafe.Clean(name), textsafe.Clean(doc.Version), textsafe.Clean(doc.Slug), orDash(textsafe.Clean(doc.Kind)))
 			return nil
 		},
 	}
 	f.bind(cmd, "Print the gateway's answer as JSON")
 	cmd.Flags().BoolVar(&remote, "remote", false, "Run it as a remote server on the gateway")
 	cmd.Flags().BoolVar(&pkg, "package", false, "Run its package on the gateway")
+	cmd.Flags().StringVar(&source, "source", "", "The registry source id, when more than one lists the server")
 	cmd.Flags().BoolVar(&wrap, "wrap", false, "Print how to run it behind the firewall on this machine; install nothing on the gateway")
 	return cmd
 }
 
-func printWrap(cmd *cobra.Command, c *client.Client, f approvalFlags, name, version string) error {
-	var doc struct {
-		Versions []registryVersion `json:"versions"`
+func versionSuffix(version string) string {
+	if version == "" {
+		return ""
 	}
-	raw, err := builderRequest(cmd, c, f.jsonOut, http.MethodGet, catalogAPI+"/registry/"+pathEscapeKeepSlash(name)+"/versions", nil, &doc)
+	return " at version " + textsafe.Clean(version)
+}
+
+// registryUpstreamSlug names the firewall upstream a registry server gets here.
+func registryUpstreamSlug(name string) string {
+	upstream := strings.Trim(nonSlugChars.ReplaceAllString(strings.ToLower(name[strings.LastIndex(name, "/")+1:]), "-"), "-")
+	if upstream == "" {
+		upstream = "registry-server"
+	}
+	return upstream
+}
+
+func printWrap(cmd *cobra.Command, c *client.Client, f approvalFlags, name, version string) error {
+	entries, _, raw, err := registryEntries(cmd, c, f.jsonOut, name, "", "")
 	if err != nil {
 		return err
 	}
-	var chosen *registryVersion
-	for i := range doc.Versions {
-		if version == "" || doc.Versions[i].Version == version {
-			chosen = &doc.Versions[i]
+	var chosen *registryServer
+	for i := range entries {
+		if entries[i].Name == name && (version == "" || entries[i].Version == version) {
+			chosen = &entries[i]
 			break
 		}
 	}
 	if chosen == nil {
-		return fmt.Errorf("the registry has no version %q of %s", textsafe.Clean(version), textsafe.Clean(name))
+		return fmt.Errorf("the registry has no server %s%s", textsafe.Clean(name), versionSuffix(version))
 	}
 	out := cmd.OutOrStdout()
 	if f.jsonOut {
 		printRaw(out, raw)
 		return nil
 	}
-	upstream := strings.Trim(nonSlugChars.ReplaceAllString(strings.ToLower(name[strings.LastIndex(name, "/")+1:]), "-"), "-")
-	if upstream == "" {
-		upstream = "registry-server"
-	}
+	upstream := registryUpstreamSlug(name)
 	for _, p := range chosen.Packages {
 		argv, err := wrapCommand(p.RegistryType, p.Identifier, chosen.Version)
 		if err != nil {
@@ -670,13 +829,10 @@ func printWrap(cmd *cobra.Command, c *client.Client, f approvalFlags, name, vers
 		fmt.Fprintf(out, "Register it in your agents with the firewall on:\n  %s --firewall\n", install)
 		return nil
 	}
-	for _, r := range chosen.Remotes {
-		if u, err := url.Parse(r.URL); err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil && packageToken.MatchString(r.URL) {
-			fmt.Fprintf(out, "It is a remote server. Register it in your agents with the firewall on:\n  %s mcp install %s --url %s --firewall\n", brand.Name, upstream, r.URL)
-			return nil
-		}
+	if chosen.Remotes > 0 {
+		return fmt.Errorf("%s %s is a remote server, so there is nothing to run here: install it on the gateway with `%s`", textsafe.Clean(name), textsafe.Clean(chosen.Version), brand.Cmd("catalog registry install "+name+" --remote"))
 	}
-	return fmt.Errorf("%s %s has no package this machine can start and no remote address that is safe to print", textsafe.Clean(name), textsafe.Clean(chosen.Version))
+	return fmt.Errorf("%s %s has no package this machine can start", textsafe.Clean(name), textsafe.Clean(chosen.Version))
 }
 
 var nonSlugChars = regexp.MustCompile(`[^a-z0-9]+`)

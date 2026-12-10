@@ -1,0 +1,43 @@
+## What changes for you
+
+These commands now send and read what the gateway really sends. Some of them
+changed their flags or their output.
+
+- **`zuano login`** fails, and names `ZUANO_CREDENTIAL_STORE=file`, when the
+  keychain accepts the session but does not keep it. `ZUANO_CREDENTIAL_STORE=file`
+  keeps sessions in owner-only files on a machine with no keychain service.
+- **`zuano approvals list|show`** read the channels an approval was announced in
+  as the gateway lists them.
+- **`zuano compliance`**
+  - `schedules create` takes `--frequency monthly|quarterly|yearly` and needs
+    `--to` (one or more auditors); `--range-days` is gone, because each run
+    exports the whole previous period.
+  - `share` allows 1d to 30d (was 90d) and prints the link built from the
+    gateway's token.
+  - `dsr create --kind` also accepts `restriction` and `objection`.
+  - `dsr execute <id>` needs `--action verify|erase|sync|extend|complete|reject`
+    (with `--outcome` or `--reason` for the last two); it used to take no action.
+  - `access-review start` takes `--title`; the review is due at the end of
+    `--due-days`.
+- **`zuano dlp`**
+  - `policy apply --dry-run` lists the sections and rules that differ and the
+    effect on the last 7 days of traffic.
+  - `feedback` needs `--detector`, and `--value-key` (from `dlp hash`) or
+    `--path` depending on `--scope`.
+  - `findings --cursor` pages through results; `stats` prints calls, findings,
+    blocked and held per group.
+  - `connectors profile --set-residency` takes one region or several separated
+    by commas.
+- **`zuano policy`** uses the gateway's versioned policy routes. `export`,
+  `status`, `releases` and `rollback` need an account the gateway accepts for
+  them; `diff --live`, `releases diff`, `explain` and `audit verify` say when the
+  gateway does not support them yet. `audit verify`, `audit export`, `--from`
+  and `--to` accept ISO 8601 timestamps.
+- **`zuano catalog`**
+  - `search --source` takes the gateway's source names: `native`, `custom`,
+    `composio`, `pipedream`, `zapier`, `arcade` or `registry`.
+  - `federated add` accepts the vendors `composio`, `pipedream`, `zapier` and
+    `arcade`; `federated enable` prints the result for each app.
+  - `registry install` picks the server's source itself; `--source` names it
+    when more than one lists it; `registry show` prints how many remote
+    addresses an entry has instead of the addresses.

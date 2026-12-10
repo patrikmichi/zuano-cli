@@ -8,7 +8,7 @@ connector of your own.
 
 | Command | |
 |---|---|
-| `zuano catalog search <query> [--source native\|custom\|federated\|registry] [--cursor C]` | find a service; the sources that offer it are listed |
+| `zuano catalog search <query> [--source native\|custom\|composio\|pipedream\|zapier\|arcade\|registry] [--cursor C]` | find a service; the sources that offer it are listed |
 | `zuano catalog show <service>` | one service with its sources, tool counts and the preferred source |
 | `zuano catalog federated list` | another vendor's catalogs the organisation has added |
 | `zuano catalog federated show <id>` | one, with its apps |
@@ -17,7 +17,7 @@ connector of your own.
 | `zuano catalog federated review <id> [--no-browser]` | open the page where the tools and their risk are accepted |
 | `zuano catalog registry search <query> [--source S] [--cursor C]` | search the MCP registry |
 | `zuano catalog registry show <name>` | the versions of a server, how each runs (package or remote) |
-| `zuano catalog registry install <name>[@version] [--remote \| --package] [--wrap]` | install it on the gateway, or with `--wrap` print how to run it behind the firewall on this machine |
+| `zuano catalog registry install <name>[@version] [--remote \| --package] [--source S] [--wrap]` | install it on the gateway, or with `--wrap` print how to run it behind the firewall on this machine |
 
 Sources: **native** (built in), **custom** (your organisation's), **federated**
 (a vendor's catalog, such as Composio or Zapier, reached through the gateway) and

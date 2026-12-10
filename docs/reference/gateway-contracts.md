@@ -1370,14 +1370,14 @@ this client's decisions. The refusal codes `spec_invalid`, `spec_unsupported`,
 
 | Request | Carries / answers |
 |---|---|
-| `GET /api/catalog/browse?q=&source=&cursor=` | `{"items": [{"key", "name", "summary"?, "sources": [{"source", "tools", "name"?}], "preferred"?}], "nextCursor"?}` |
-| `GET /api/catalog/services/{key}` | `{"service": {...the item}}` |
-| `GET /api/catalog/federated`, `GET /api/catalog/federated/{id}` | `{"items": [{"id", "vendor", "credentialMode", "apps", "health", "reviewQueue"}]}`; `{"federated": {"id", "vendor", "credentialMode", "health", "apps": [{"vendorApp", "status", "tools"}]}}` |
-| `POST /api/catalog/federated` | `{"vendor", "credentials": {...}, "credentialMode": "shared\|per_user"}`; `201` `{"federated": {"id"}}`; the credential is write-only |
-| `POST /api/catalog/federated/{id}/apps` | `{"apps": [{"vendorApp"}]}` |
-| `GET /api/catalog/registry?q=&source=&cursor=` | `{"items": [{"name", "description", "version", "status"}], "nextCursor"?}` |
-| `GET /api/catalog/registry/{name}/versions` | `{"versions": [{"version", "packages": [{"registryType": "npm\|pypi\|oci", "identifier"}], "remotes": [{"url"}]}]}` |
-| `POST /api/catalog/registry/install` | `{"source": "registry", "name", "version"?, "remote"?: true, "package"?: true}`; `201` `{"upstreamId", "status"}` |
+| `GET /api/v1/catalog/browse?q=&source=&cursor=` | `{"cards": [CARD], "total", "next_cursor", "facets"}`; `source` is `native`, `custom`, `composio`, `pipedream`, `zapier`, `arcade` or `registry` |
+| `GET /api/v1/catalog/services/{key}` | `{"service": CARD}`; `CARD` is `{"key", "name", "category"?, "summary"?, "sources": [{"source", "label", "ref", "state": "installed\|available", "action", "toolCount", "riskCounts", "setupUrl"}], "preferred": source\|null, "showAll"}` |
+| `GET /api/v1/catalog/federated`, `GET /api/v1/catalog/federated/{id}` | `{"catalogs": [CATALOG]}`; `{"catalog": CATALOG}`; `CATALOG` is `{"id", "vendor", "credential_mode", "status", "settings", "last_verified_at", "error_code", "shared_note", "cost_note", "apps": [{"vendor_app", "upstream_id", "enabled", "canonical_service"}]}` |
+| `POST /api/v1/catalog/federated` | `{"vendor": "composio\|pipedream\|zapier\|arcade", "credentials": {...}, "credential_mode": "shared\|per_user"}`; `201` `{"catalog"}`; the credential is write-only |
+| `POST /api/v1/catalog/federated/{id}/apps` | `{"apps": [{"vendor_app"}]}`; `{"apps": [{"vendor_app", "status", "upstream_id", "code", "message"}]}`, `422` when no app could be enabled |
+| `GET /api/v1/catalog/federated/{id}/review` | `{"counts": {"total", "needs_review", "pending", "pinned", ...}, "items", "next_cursor"}` |
+| `GET /api/v1/catalog/registry?q=&source=&cursor=` | `{"servers": [{"source_id", "name", "version", "status", "title", "description", "remotes", "installable_remotes", "packages": [{"registry_type", "identifier", "version"}]}], "next_cursor"}`; `remotes` is a count |
+| `POST /api/v1/catalog/registry/install` | `{"source_id", "name", "version"?, "via": "remote\|package"}`; `201` `{"kind", "version", "upstream_id", "slug", "job_id"}`, or `200` `{"kind": "wrap", "reason", "wrap": {"command", "args", "version", "note"}}` when the gateway cannot run it |
 | `POST /api/connectors/import` | `{"url"}` or `{"text", "format"}`; answers `{"draftId", "revision", "format", "operations": [{"id", "method", "path", "summary", "risk"?}], "warnings"}` |
 | `PATCH /api/connectors/drafts/{id}` | `{"expectedRevision", "selection": {"operations": [id]} \| {"suggest": true}, "slug"?, "authConfigId"?, "riskOverrides"?: {tool: {"class", "reason"}}}` |
 | `POST /api/connectors/drafts/{id}/preview` | `{}`; answers `{"tools": [{"name", "risk", "method", "path"}], "quality": {"passed", "issues"}, "version"}` |

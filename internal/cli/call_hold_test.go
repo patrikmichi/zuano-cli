@@ -192,18 +192,32 @@ func TestCallHold_ADeniedApprovalOnASingleCallExitsDenied(t *testing.T) {
 
 func TestCallHold_RefusalsOfAnApprovalNobodyCouldDecide(t *testing.T) {
 	for name, tc := range map[string]struct {
-		message string
-		exit    int
-		want    string
+		reason, message string
+		exit            int
 	}{
-		"key tied to no member": {"This key is not tied to a member, so approvals do not apply.", exitDenied, "Create a new key while signed in as a member"},
-		"four-eyes":             {"This call needs an approval, but the approval route allows nobody to decide it (four-eyes bars the requester and no other approver exists). Add an approver or relax the route.", exitDenied, "Add an approver or relax the route"},
-		"lookup failed":         {"Approvers could not be looked up, so this call cannot ask for an approval; try again shortly", 1, "try again shortly"},
+		"denied or used":        {"approval_refused", "Approval apr_1 was denied", exitDenied},
+		"nobody could decide":   {"approval_undecidable", "No approver is allowed to decide this call. Add an approver or relax the route.", exitDenied},
+		"key tied to no member": {"key_not_tied_to_member", "This key belongs to no member. Replace it with a new key.", exitDenied},
+		"approvers unavailable": {"approvers_unavailable", "Approvers could not be looked up; try again shortly.", 1},
 	} {
-		newHoldGateway(t, `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"`+tc.message+`","data":{"reason":"approval_refused"}}}`)
+		newHoldGateway(t, `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"`+tc.message+`","data":{"reason":"`+tc.reason+`"}}}`)
 		_, err := runCommand(t, CallCmd(), "stripe", "create_refund")
-		if exitCodeOf(err) != tc.exit || err == nil || !strings.Contains(err.Error(), tc.want) {
+		if exitCodeOf(err) != tc.exit || err == nil || err.Error() != tc.message {
 			t.Errorf("%s: exit %d, %v", name, exitCodeOf(err), err)
+		}
+	}
+	// Whatever the sentence says, the reason decides: a sentence alone is never matched.
+	newHoldGateway(t, `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"Approvers could not be looked up"}}`)
+	if _, err := runCommand(t, CallCmd(), "stripe", "create_refund"); exitCodeOf(err) != 1 {
+		t.Errorf("a sentence without a reason: exit %d", exitCodeOf(err))
+	}
+}
+
+func TestPolicyRefusalReadsTheRestReasonBesideTheError(t *testing.T) {
+	for reason, want := range map[string]int{"approval_undecidable": exitDenied, "key_not_tied_to_member": exitDenied, "approvers_unavailable": 1} {
+		err := policyRefusal([]byte(`{"ok":false,"error":"the sentence","reason":"`+reason+`"}`), nil)
+		if exitCodeOf(err) != want || err == nil || err.Error() != "the sentence" {
+			t.Errorf("%s: exit %d, %v", reason, exitCodeOf(err), err)
 		}
 	}
 }

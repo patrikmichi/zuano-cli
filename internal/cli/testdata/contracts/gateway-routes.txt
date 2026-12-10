@@ -75,6 +75,7 @@ DELETE /api/v1/connectors/drafts/{}
 DELETE /api/v1/connectors/drafts/{}/credentials
 DELETE /api/v1/domains/{}
 DELETE /api/v1/end-users/{}
+DELETE /api/v1/end-users/{}/passkeys/{}
 DELETE /api/v1/files/{}
 DELETE /api/v1/kb/pages/{}/grants
 DELETE /api/v1/kb/pages/{}/run-links
@@ -562,6 +563,7 @@ GET /api/v1/connectors/proxy
 GET /api/v1/domains
 GET /api/v1/end-users
 GET /api/v1/end-users/{}
+GET /api/v1/end-users/{}/passkeys
 GET /api/v1/files
 GET /api/v1/files/{}
 GET /api/v1/files/{}/download
@@ -1100,6 +1102,7 @@ POST /api/v1/connectors/import
 POST /api/v1/domains
 POST /api/v1/domains/{}/verify
 POST /api/v1/end-users
+POST /api/v1/end-users/{}/passkey-enrollments
 POST /api/v1/files
 POST /api/v1/files/{}/complete
 POST /api/v1/jobs/{}/cancel

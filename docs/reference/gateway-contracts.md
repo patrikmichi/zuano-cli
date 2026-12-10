@@ -119,11 +119,11 @@ the constants in the code, both ways.
 | Code | Name | Notes |
 |---|---|---|
 | 0 | `ok` | |
-| 1 | `error` | unclassified failure; also `spec_fetch_blocked`, `federated_mode_unsupported` and the market refusals without a status of their own, such as `submission_not_found` (`404`) and `submission_not_decidable` (`409`) of the staff-only platform moderation routes, with the code in the JSON |
+| 1 | `error` | unclassified failure; `approvers_unavailable` (503: the approvers could not be looked up, so repeat the call); also `spec_fetch_blocked`, `federated_mode_unsupported` and the market refusals without a status of their own, such as `submission_not_found` (`404`) and `submission_not_decidable` (`409`) of the staff-only platform moderation routes, with the code in the JSON |
 | 2 | `usage` | bad flags or unreadable input; `policy plan --detailed-exitcode` also returns 2 for "changes present" |
 | 4 | `signature_invalid` | any signature or content-hash verification failure, including `signature_invalid` from the gateway when a publisher's signature does not match; never a timeout |
 | 5 | `not_signed_in` | any `401` the gateway answers with a credential it does not accept (an expired or revoked session, a stored API key it no longer knows, `reauth_required`): the message points to `zuano login` or a valid `ZUANO_API_KEY` and never shows the credential. The retired shared `GATEWAY_API_KEY` and a token without an organisation end here too |
-| 10 | `denied` | `policy_off`, DLP block, `meta_executor_blocked`, `source_not_preferred`, `agent_not_allowed`, `denied_by_policy`, `tool_not_pinned`, and the agent-to-agent refusals `agent_not_pinned`, `a2a_dlp_blocked`, `a2a_agent_identity_required`, `a2a_delegate_scope_missing`, `a2a_skill_denied`, `approval_refused` |
+| 10 | `denied` | `policy_off`, DLP block, `meta_executor_blocked`, `source_not_preferred`, `agent_not_allowed`, `denied_by_policy`, `tool_not_pinned`, and the agent-to-agent refusals `agent_not_pinned`, `a2a_dlp_blocked`, `a2a_agent_identity_required`, `a2a_delegate_scope_missing`, `a2a_skill_denied`, `approval_refused`, `approval_undecidable` (no approver is allowed to decide it), `key_not_tied_to_member` |
 | 11 | `approval_expired` | |
 | 12 | `pending_approval` | held call |
 | 13 | `rate_limited` | `429` only; never a quota |

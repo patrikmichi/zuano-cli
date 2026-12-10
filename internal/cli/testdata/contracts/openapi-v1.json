@@ -27037,7 +27037,7 @@
       },
       "patch": {
         "operationId": "endUsers.update",
-        "summary": "Set or remove the email used to verify the person before they enroll a passkey.",
+        "summary": "Set or remove the email used to verify the person before they enroll a passkey, when the project asks for `email_otp`.",
         "security": [
           {
             "serverKey": [
@@ -27201,6 +27201,480 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RefusalConflict"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalRateLimited"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalPlain"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RefusalBillingUnavailable"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RefusalPlain"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/end-users/{userId}/passkey-enrollments": {
+      "post": {
+        "operationId": "endUsers.passkeyEnrollments.create",
+        "summary": "Ask for a single-use link, valid for 15 minutes, where one end user sets up a passkey. Deliver it to the person yourself, from your backend: it is returned here and never in a session, approval or execute response. The link lets the person set up a passkey and approve nothing. A newer link replaces the older one. When the project asks for `email_otp`, the person also proves the address on file before the passkey is stored.",
+        "security": [
+          {
+            "serverKey": [
+              "end_users:write"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enrollment": {
+                      "type": "object",
+                      "properties": {
+                        "url": {
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "url",
+                        "expiresAt"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "enrollment"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalValidation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RefusalPlain"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RefusalReauth"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RefusalPlain"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RefusalSuspended"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalPlain"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalConflict"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalRateLimited"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalPlain"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RefusalBillingUnavailable"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RefusalPlain"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/end-users/{userId}/passkeys": {
+      "get": {
+        "operationId": "endUsers.passkeys.list",
+        "summary": "List the passkeys stored for an end user and how each was enrolled. Only a passkey enrolled through a link from `endUsers.passkeyEnrollments.create` (`trusted`) can decide an approval; any other has to be enrolled again.",
+        "security": [
+          {
+            "serverKey": [
+              "end_users:read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "lastUsedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "enrolledVia": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "trusted": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "createdAt",
+                          "lastUsedAt",
+                          "enrolledVia",
+                          "trusted"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalValidation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RefusalPlain"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RefusalReauth"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RefusalPlain"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RefusalSuspended"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalPlain"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalRateLimited"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalPlain"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RefusalBillingUnavailable"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RefusalPlain"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/end-users/{userId}/passkeys/{passkeyId}": {
+      "delete": {
+        "operationId": "endUsers.passkeys.revoke",
+        "summary": "Delete one passkey of an end user, which then can no longer decide approvals.",
+        "security": [
+          {
+            "serverKey": [
+              "end_users:write"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "passkeyId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content."
+          },
+          "400": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalValidation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RefusalPlain"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RefusalReauth"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RefusalPlain"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RefusalSuspended"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalPlain"
                 }
               }
             }
@@ -60432,7 +60906,7 @@
       },
       "post": {
         "operationId": "policy.releases.apply",
-        "summary": "Apply a policy document as one signed release: every section, and every enveloped document, is written in one transaction or none is. The files are compiled first; the change is judged against what is live now, never against the last release. A change that loosens protection needs a passkey confirmation made for exactly this release (`401 step_up_required` names the action and digest to confirm; confirm, then send the same request again). `expectedParentId` is the release the caller planned against: another live release, or a policy write that landed while the apply was running, answers `409 policy_conflict`. Owners and admins in a browser session. A repository's CI job applies with a policy token that carries `policy:apply`, which only a job on the policy branch that no pull request started is given; the release is then a repository release, its commit and repository taken from the token. Before anything is written the provider is asked whether the commit is signed and how many people approved the pull request that merged it, when the repository requires either (`403 policy_commit_unverified`, `403 policy_approvals_missing`; a provider that cannot be asked is `503 policy_verification_unavailable`, never a pass). A repository's change that loosens protection is held for an administrator's passkey approval unless the organization chose otherwise (strict mode always holds it): the answer is `202` with the held apply, which expires after 72 hours.",
+        "summary": "Apply a policy document as one signed release: every section, and every enveloped document, is written in one transaction or none is. The files are compiled first; the change is judged against what is live now, never against the last release. A change that loosens protection needs a passkey confirmation made for exactly this release (`401 step_up_required` names the action and digest to confirm; confirm, then send the same request again). `expectedParentId` is the release the caller planned against: another live release, or a policy write that landed while the apply was running, answers `409 policy_conflict`. Owners and admins in a browser session. A repository's CI job applies with a policy token that carries `policy:apply`, which only a job on the policy branch that no pull request started is given; the release is then a repository release, its commit and repository taken from the token. Before anything is written the provider is asked whether the commit is signed and how many people approved the pull request that merged it, when the repository requires either, and the files sent must be the policy files of that commit (`403 policy_commit_unverified`, `403 policy_approvals_missing`; a provider that cannot be asked is `503 policy_verification_unavailable`, never a pass). A repository's change that loosens protection is held for an administrator's passkey approval unless the organization chose otherwise (strict mode always holds it): the answer is `202` with the held apply, which expires after 72 hours.",
         "security": [
           {
             "browserSession": [
@@ -61114,6 +61588,16 @@
             }
           },
           "404": {
+            "description": "Refusal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalPlain"
+                }
+              }
+            }
+          },
+          "409": {
             "description": "Refusal.",
             "content": {
               "application/json": {
@@ -72590,7 +73074,7 @@
     "/risk-policy/preview": {
       "post": {
         "operationId": "risk_policy.preview",
-        "summary": "What the organization's risk policy answers for a call of `service.tool` with `params` made by a credential of kind `principal` (default `browser`): the risk class the policy stage derives, and the decision with the rule that made it. It asks the evaluator real calls use, so the two cannot disagree; the call is not made, held or recorded. Only the risk policy is judged: grants, the firewall, session policies and approvals already given are not. `params` travel in the body and are never logged, because the arguments of a call can hold sensitive values. The organization is always the caller's own; there is no way to name another one. `decision.sourceRef` places the deciding rule in the live policy document as `policy.yaml` is exported by `GET /policy/document` (a repository's own file layout can differ); it is null for a default. Owners and admins in a browser session or with their own CLI login (`zuano login`; an API key or an agent credential is refused with `403 browser_session_required`).",
+        "summary": "What the organization's risk policy answers for a call of `service.tool` with `params` made by a credential of kind `principal` (default `browser`): the risk class the policy stage derives, and the decision with the rule that made it. It asks the evaluator real calls use, so the two cannot disagree; the call is not made, held or recorded. Only the risk policy is judged; `notJudged` lists what the answer leaves out (the previewed principal's grants, the firewall's rules, session and project policies, an agency's layers). `service` is a built-in service or connector, an organization's custom connector (`custom-<slug>`) or a custom MCP server (`mcpsrv:<id>`, or its slug). A tool the caller's own tool listings do not show (no access, not configured, not granted, server unavailable) is `404`. `pinnedRisk` is the class the firewall pinned for a custom server's tool, and `risk` is never lower than it. `params` travel in the body and are never logged, because the arguments of a call can hold sensitive values. The organization is always the caller's own; there is no way to name another one. `decision.sourceRef` places the deciding rule in the live policy document as `policy.yaml` is exported by `GET /policy/document` (a repository's own file layout can differ); it is null for a default. It changes nothing, so a read-only token may call it; a browser session still passes the origin check. Owners and admins in a browser session or with their own CLI login (`zuano login`; an API key or an agent credential is refused with `403 browser_session_required`).",
         "security": [
           {
             "browserSession": []
@@ -72687,6 +73171,28 @@
                         "chain",
                         "a2a_peer"
                       ]
+                    },
+                    "pinnedRisk": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "read",
+                            "write",
+                            "destructive",
+                            "outward"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "notJudged": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     },
                     "decision": {
                       "type": "object",
@@ -72788,6 +73294,8 @@
                     "tool",
                     "risk",
                     "principal",
+                    "pinnedRisk",
+                    "notJudged",
                     "decision"
                   ],
                   "additionalProperties": false
@@ -78958,7 +79466,7 @@
     "/sessions/{id}/custom-calls/authorize": {
       "post": {
         "operationId": "sessions.customCalls.authorize",
-        "summary": "Ask whether the builder’s process may run one of the session’s custom tools with arguments of this digest. A write or destructive tool is held for a person; nothing is run by the gateway.",
+        "summary": "Ask whether the builder’s process may run one of the session’s custom tools with these arguments. A write or destructive tool is held for a person, who sees the arguments with sensitive values masked; nothing is run by the gateway. Send `args` (the gateway computes the digest); `argsDigest` alone is still accepted and the approval then says the arguments were not provided. When both are sent the digest must be the SHA-256 the gateway computes from the arguments.",
         "security": [
           {
             "serverKey": [
@@ -78988,6 +79496,13 @@
                     "minLength": 1,
                     "maxLength": 64
                   },
+                  "args": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {}
+                  },
                   "argsDigest": {
                     "type": "string",
                     "minLength": 8,
@@ -78999,8 +79514,7 @@
                   }
                 },
                 "required": [
-                  "name",
-                  "argsDigest"
+                  "name"
                 ],
                 "additionalProperties": false
               }
@@ -91809,6 +92323,9 @@
               "digest_mismatch",
               "passkey_verification_failed",
               "passkey_required",
+              "approval_undecidable",
+              "approvers_unavailable",
+              "key_not_tied_to_member",
               "domain_exists",
               "domain_limit",
               "domain_unverified",
@@ -91847,6 +92364,7 @@
               "policy_commit_unverified",
               "policy_approvals_missing",
               "policy_verification_unavailable",
+              "policy_release_unverified",
               "invalid",
               "agent_not_allowed",
               "network_disabled",

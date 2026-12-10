@@ -21,33 +21,33 @@ const connectorsAPI = "/api/v1/connectors"
 
 var riskClasses = map[string]bool{"read": true, "write": true, "destructive": true, "outward": true}
 
+// importOperation is one operation of an API description, as the gateway
+// reads and classifies it.
 type importOperation struct {
-	ID         string `json:"id"`
-	Method     string `json:"method"`
-	Path       string `json:"path"`
-	Summary    string `json:"summary"`
-	Risk       string `json:"risk"`
-	RiskReason string `json:"riskReason"`
+	Selector      string   `json:"selector"`
+	Tool          string   `json:"tool"`
+	Method        string   `json:"method"`
+	Path          string   `json:"path"`
+	Summary       string   `json:"summary"`
+	Risk          string   `json:"risk"`
+	Reasons       []string `json:"reasons"`
+	ReadCandidate bool     `json:"read_candidate"`
+	Flagged       bool     `json:"flagged"`
+	Suggested     bool     `json:"suggested"`
 }
 
-type connectorPreview struct {
-	Tools []struct {
-		Name        string `json:"name"`
-		Risk        string `json:"risk"`
-		Method      string `json:"method"`
-		Path        string `json:"path"`
-		Description string `json:"description"`
-	} `json:"tools"`
-	Quality struct {
-		Passed bool     `json:"passed"`
-		Issues []string `json:"issues"`
-	} `json:"quality"`
-	Version int `json:"version"`
+// slugOf makes a connector slug (2 to 30 characters) from an API's title.
+func slugOf(title string) string {
+	slug := strings.Trim(nonSlugChars.ReplaceAllString(strings.ToLower(title), "-"), "-")
+	if len(slug) > 30 {
+		slug = strings.Trim(slug[:30], "-")
+	}
+	return slug
 }
 
 func connectorsImportCmd() *cobra.Command {
 	var f approvalFlags
-	var format, slug, authConfig string
+	var format, slug, authConfig, endpoint string
 	var list, suggest, publish bool
 	var ops []string
 	var risks []string
@@ -86,9 +86,7 @@ Exit status: 60 the description is not valid, 61 its format is not supported,
 				}
 			}
 			if authConfig != "" {
-				if _, err := builderID(authConfig, "ac_", "an auth config id"); err != nil {
-					return err
-				}
+				return &ExitError{Code: 1, Msg: "this gateway attaches credentials to a connector after it is drafted, not through an auth config: give them in the dashboard under the connector"}
 			}
 			riskOverrides, err := parseRiskOverrides(risks)
 			if err != nil {
@@ -97,34 +95,34 @@ Exit status: 60 the description is not valid, 61 its format is not supported,
 			if format != "auto" && !catalogimport.Valid(format) {
 				return fmt.Errorf("--format must be auto or one of %s", strings.Join(catalogimport.Formats, ", "))
 			}
-			body := map[string]any{}
+			source := map[string]any{}
 			if u, err := url.Parse(args[0]); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
 				if u.User != nil || u.Host == "" {
 					return errors.New("the URL must not carry credentials")
 				}
-				body["url"] = args[0]
-				if format != "auto" {
-					body["format"] = format
-				}
+				source["url"] = args[0]
 			} else {
-				text, detected, err := readAPIDescription(args[0], format)
+				text, _, err := readAPIDescription(args[0], format)
 				if err != nil {
 					return err
 				}
-				body["text"], body["format"] = text, detected
+				source["text"] = text
+			}
+			if endpoint != "" {
+				source["endpoint"] = endpoint
 			}
 			c, err := approvalsClient(f.gatewayURL)
 			if err != nil {
 				return err
 			}
 			var imp struct {
-				DraftID    string            `json:"draftId"`
-				Revision   int               `json:"revision"`
 				Format     string            `json:"format"`
+				Title      string            `json:"title"`
+				Servers    []string          `json:"servers"`
 				Operations []importOperation `json:"operations"`
 				Warnings   []string          `json:"warnings"`
 			}
-			raw, err := builderRequest(cmd, c, f.jsonOut, http.MethodPost, connectorsAPI+"/import", body, &imp)
+			raw, err := builderRequest(cmd, c, f.jsonOut, http.MethodPost, connectorsAPI+"/import", source, &imp)
 			if err != nil {
 				return err
 			}
@@ -134,61 +132,91 @@ Exit status: 60 the description is not valid, 61 its format is not supported,
 					printRaw(out, raw)
 					return nil
 				}
-				fmt.Fprintf(out, "Draft %s from %s: %d operation(s)\n", textsafe.Clean(imp.DraftID), textsafe.Clean(imp.Format), len(imp.Operations))
+				fmt.Fprintf(out, "%s from %s: %d operation(s)\n", textsafe.Clean(imp.Title), textsafe.Clean(imp.Format), len(imp.Operations))
 				var rows [][]string
 				for _, o := range imp.Operations {
-					rows = append(rows, []string{o.ID, strings.ToUpper(o.Method) + " " + o.Path, orDash(o.Risk), o.Summary})
+					note := textsafe.Clean(o.Summary)
+					if o.Suggested {
+						note = "(suggested) " + note
+					}
+					if o.Flagged {
+						note = "(flagged for review) " + note
+					}
+					rows = append(rows, []string{o.Selector, strings.ToUpper(o.Method) + " " + o.Path, orDash(o.Risk), note})
 				}
-				printRows(out, []string{"ID", "OPERATION", "RISK", "SUMMARY"}, rows)
+				printRows(out, []string{"SELECTOR", "OPERATION", "RISK", "SUMMARY"}, rows)
 				printWarnings(out, imp.Warnings)
 				fmt.Fprintf(out, "\nChoose with `%s`.\n", brand.Cmd("connectors import <file> --ops a,b"))
 				return nil
 			}
-			patch := map[string]any{"expectedRevision": imp.Revision}
-			if suggest {
-				patch["selection"] = map[string]any{"suggest": true}
-			} else {
-				patch["selection"] = map[string]any{"operations": ops}
+			var selection []string
+			byTool := map[string]importOperation{}
+			for _, o := range imp.Operations {
+				byTool[o.Selector] = o
+				if suggest && o.Suggested {
+					selection = append(selection, o.Selector)
+				}
 			}
-			if slug != "" {
-				patch["slug"] = slug
+			if !suggest {
+				for _, want := range ops {
+					if _, ok := byTool[want]; !ok {
+						return fmt.Errorf("the description has no operation %q; list them with --list", textsafe.Clean(want))
+					}
+				}
+				selection = ops
 			}
-			if authConfig != "" {
-				patch["authConfigId"] = authConfig
+			if len(selection) == 0 {
+				return errors.New("no operation was selected")
 			}
+			if slug == "" {
+				slug = slugOf(imp.Title)
+			}
+			if len(slug) < 2 {
+				return errors.New("--slug is required: the description has no title to make one from")
+			}
+			draft := map[string]any{"source": source, "slug": slug, "selection": selection}
 			if len(riskOverrides) > 0 {
-				patch["riskOverrides"] = riskOverrides
+				draft["riskOverrides"] = riskOverrides
 			}
-			draftPath := connectorsAPI + "/drafts/" + url.PathEscape(imp.DraftID)
-			if _, err := builderRequest(cmd, c, f.jsonOut, http.MethodPatch, draftPath, patch, nil); err != nil {
-				return err
+			var created struct {
+				Slug    string `json:"slug"`
+				Version int    `json:"version"`
+				Summary struct {
+					Tools int            `json:"tools"`
+					Risk  map[string]int `json:"risk"`
+					Auth  string         `json:"auth"`
+				} `json:"summary"`
+				Warnings []string `json:"warnings"`
 			}
-			var prev connectorPreview
-			raw, err = builderRequest(cmd, c, f.jsonOut, http.MethodPost, draftPath+"/preview", map[string]any{}, &prev)
+			raw, err = builderRequest(cmd, c, f.jsonOut, http.MethodPost, connectorsAPI+"/drafts", draft, &created)
 			if err != nil {
 				return err
 			}
+			draftPath := connectorsAPI + "/drafts/" + url.PathEscape(created.Slug)
 			if !f.jsonOut {
-				fmt.Fprintf(out, "Draft %s: %d tool(s)\n", textsafe.Clean(imp.DraftID), len(prev.Tools))
+				fmt.Fprintf(out, "Draft %s version %d: %d tool(s), auth %s\n", textsafe.Clean(created.Slug), created.Version, created.Summary.Tools, orDash(textsafe.Clean(created.Summary.Auth)))
 				var rows [][]string
-				for _, t := range prev.Tools {
-					rows = append(rows, []string{t.Name, t.Risk, strings.ToUpper(t.Method) + " " + t.Path})
+				for _, sel := range selection {
+					o := byTool[sel]
+					risk := o.Risk
+					if ov, ok := riskOverrides[o.Tool].(map[string]any); ok {
+						risk = fmt.Sprint(ov["risk"]) + " (set by you)"
+					}
+					rows = append(rows, []string{orDash(o.Tool), risk, strings.ToUpper(o.Method) + " " + o.Path})
 				}
 				printRows(out, []string{"TOOL", "RISK", "OPERATION"}, rows)
-				printWarnings(out, imp.Warnings)
-				for _, issue := range prev.Quality.Issues {
-					fmt.Fprintf(out, "quality: %s\n", textsafe.Strict(issue))
-				}
+				printWarnings(out, append(imp.Warnings, created.Warnings...))
 			}
-			if !prev.Quality.Passed && len(prev.Quality.Issues) > 0 && publish {
-				return &ExitError{Code: exitQualityGate, Msg: "the draft fails the quality checks, so it was not published"}
+			// The quality gate answers on the preview; a draft that fails it ends with its own status.
+			if _, err := builderRequest(cmd, c, f.jsonOut, http.MethodGet, draftPath+"/preview", nil, nil); err != nil {
+				return err
 			}
 			if publish {
 				var res struct {
 					Slug    string `json:"slug"`
 					Version int    `json:"version"`
 				}
-				pubRaw, err := builderRequest(cmd, c, f.jsonOut, http.MethodPost, draftPath+"/publish", map[string]any{"expectedVersion": prev.Version}, &res)
+				pubRaw, err := builderRequest(cmd, c, f.jsonOut, http.MethodPost, draftPath+"/publish", map[string]any{"version": created.Version}, &res)
 				if err != nil {
 					return err
 				}
@@ -202,7 +230,7 @@ Exit status: 60 the description is not valid, 61 its format is not supported,
 			if f.jsonOut {
 				printRaw(out, raw)
 			} else {
-				fmt.Fprintf(out, "\nNothing is published yet: `%s` when the tools and their risk look right.\n", brand.Cmd("connectors publish <slug>"))
+				fmt.Fprintf(out, "\nNothing is published yet: `%s` when the tools and their risk look right.\n", brand.Cmd("connectors publish "+created.Slug))
 			}
 			return nil
 		},
@@ -214,7 +242,8 @@ Exit status: 60 the description is not valid, 61 its format is not supported,
 	cmd.Flags().BoolVar(&suggest, "suggest", false, "Take the operations the gateway suggests")
 	cmd.Flags().StringVar(&slug, "slug", "", "Slug for the connector")
 	cmd.Flags().StringArrayVar(&risks, "risk", nil, "tool=class:reason overrides an operation's risk class; repeatable")
-	cmd.Flags().StringVar(&authConfig, "auth-config", "", "Auth config (ac_...) the connector uses")
+	cmd.Flags().StringVar(&authConfig, "auth-config", "", "Not supported by this gateway: credentials are given after the draft is made")
+	cmd.Flags().StringVar(&endpoint, "endpoint", "", "Where GraphQL operations are posted; introspection does not carry it")
 	cmd.Flags().BoolVar(&publish, "publish", false, "Publish the draft")
 	return cmd
 }
@@ -230,10 +259,10 @@ func parseRiskOverrides(list []string) (map[string]any, error) {
 	for _, r := range list {
 		tool, rest, ok := strings.Cut(r, "=")
 		class, reason, ok2 := strings.Cut(rest, ":")
-		if !ok || !ok2 || tool == "" || strings.TrimSpace(reason) == "" || !riskClasses[class] {
-			return nil, fmt.Errorf("--risk %q must be tool=class:reason with class read, write, destructive or outward and a reason", textsafe.Clean(r))
+		if !ok || !ok2 || tool == "" || len(strings.TrimSpace(reason)) < 10 || !riskClasses[class] {
+			return nil, fmt.Errorf("--risk %q must be tool=class:reason with class read, write, destructive or outward and a reason of at least 10 characters", textsafe.Clean(r))
 		}
-		out[tool] = map[string]any{"class": class, "reason": reason}
+		out[tool] = map[string]any{"risk": class, "reason": strings.TrimSpace(reason)}
 	}
 	return out, nil
 }
@@ -270,6 +299,7 @@ func readAPIDescription(path, format string) (text, detected string, err error) 
 
 func connectorsListCmd() *cobra.Command {
 	var f approvalFlags
+	var cursor string
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List your organisation's custom connectors",
@@ -280,37 +310,49 @@ func connectorsListCmd() *cobra.Command {
 				return err
 			}
 			var doc struct {
-				Items []struct {
-					Slug      string `json:"slug"`
-					Name      string `json:"name"`
-					Version   int    `json:"version"`
-					Status    string `json:"status"`
-					Tools     int    `json:"tools"`
-					UpdatedAt string `json:"updatedAt"`
-				} `json:"items"`
+				Connectors []struct {
+					Slug           string `json:"slug"`
+					Service        string `json:"service"`
+					Status         string `json:"status"`
+					CurrentVersion *int   `json:"current_version"`
+					Spec           struct {
+						Kind string `json:"kind"`
+						URL  string `json:"url"`
+					} `json:"spec"`
+					UpdatedAt string `json:"updated_at"`
+				} `json:"connectors"`
+				NextCursor *string `json:"next_cursor"`
 			}
-			raw, err := builderRequest(cmd, c, f.jsonOut, http.MethodGet, connectorsAPI+"/custom", nil, &doc)
+			raw, err := builderRequest(cmd, c, f.jsonOut, http.MethodGet, withQuery(connectorsAPI+"/drafts", map[string]string{"cursor": cursor}), nil, &doc)
 			if err != nil {
-				return unsupportedYet(err, "custom connector management")
+				return err
 			}
 			out := cmd.OutOrStdout()
 			if f.jsonOut {
 				printRaw(out, raw)
 				return nil
 			}
-			if len(doc.Items) == 0 {
+			if len(doc.Connectors) == 0 {
 				fmt.Fprintf(out, "No custom connectors. Make one with `%s`.\n", brand.Cmd("connectors import <file|url> --list"))
 				return nil
 			}
 			var rows [][]string
-			for _, i := range doc.Items {
-				rows = append(rows, []string{i.Slug, i.Name, fmt.Sprintf("v%d", i.Version), i.Status, fmt.Sprint(i.Tools), orDash(i.UpdatedAt)})
+			for _, i := range doc.Connectors {
+				version := "-"
+				if i.CurrentVersion != nil {
+					version = fmt.Sprintf("v%d", *i.CurrentVersion)
+				}
+				rows = append(rows, []string{i.Slug, i.Service, version, i.Status, orDash(i.Spec.Kind), orDash(i.UpdatedAt)})
 			}
-			printRows(out, []string{"SLUG", "NAME", "VERSION", "STATUS", "TOOLS", "UPDATED"}, rows)
+			printRows(out, []string{"SLUG", "SERVICE", "PUBLISHED", "STATUS", "FROM", "UPDATED"}, rows)
+			if doc.NextCursor != nil && *doc.NextCursor != "" {
+				fmt.Fprintf(out, "\nMore: --cursor %s\n", textsafe.Clean(*doc.NextCursor))
+			}
 			return nil
 		},
 	}
 	f.bind(cmd, "Print the list as JSON")
+	cmd.Flags().StringVar(&cursor, "cursor", "", "Continue from a previous page")
 	return cmd
 }
 
@@ -338,20 +380,23 @@ func connectorsShowCmd() *cobra.Command {
 			}
 			var doc struct {
 				Connector struct {
-					Slug    string `json:"slug"`
-					Name    string `json:"name"`
-					Version int    `json:"version"`
-					Status  string `json:"status"`
-					Auth    string `json:"auth"`
-					Tools   []struct {
-						Name string `json:"name"`
-						Risk string `json:"risk"`
-					} `json:"tools"`
+					Slug           string `json:"slug"`
+					Service        string `json:"service"`
+					Status         string `json:"status"`
+					CurrentVersion *int   `json:"current_version"`
 				} `json:"connector"`
+				Latest *struct {
+					Version     int            `json:"version"`
+					State       string         `json:"state"`
+					Selection   []string       `json:"selection"`
+					Warnings    []string       `json:"warnings"`
+					RiskOver    map[string]any `json:"risk_overrides"`
+					PublishedAt *string        `json:"published_at"`
+				} `json:"latest"`
 			}
-			raw, err := builderRequest(cmd, c, f.jsonOut, http.MethodGet, connectorsAPI+"/custom/"+url.PathEscape(slug), nil, &doc)
+			raw, err := builderRequest(cmd, c, f.jsonOut, http.MethodGet, connectorsAPI+"/drafts/"+url.PathEscape(slug), nil, &doc)
 			if err != nil {
-				return unsupportedYet(err, "custom connector management")
+				return err
 			}
 			out := cmd.OutOrStdout()
 			if f.jsonOut {
@@ -359,13 +404,18 @@ func connectorsShowCmd() *cobra.Command {
 				return nil
 			}
 			cn := doc.Connector
-			fmt.Fprintf(out, "%s (%s) v%d, %s, auth %s\n", textsafe.Clean(cn.Slug), textsafe.Strict(cn.Name), cn.Version, textsafe.Clean(cn.Status), orDash(cn.Auth))
-			var rows [][]string
-			for _, t := range cn.Tools {
-				rows = append(rows, []string{t.Name, t.Risk})
+			published := "none"
+			if cn.CurrentVersion != nil {
+				published = fmt.Sprintf("v%d", *cn.CurrentVersion)
 			}
-			if len(rows) > 0 {
-				printRows(out, []string{"TOOL", "RISK"}, rows)
+			fmt.Fprintf(out, "%s (%s) %s, published %s\n", textsafe.Clean(cn.Slug), textsafe.Clean(cn.Service), textsafe.Clean(cn.Status), published)
+			if l := doc.Latest; l != nil {
+				fmt.Fprintf(out, "Newest version v%d (%s): %d operation(s) selected", l.Version, textsafe.Clean(l.State), len(l.Selection))
+				if len(l.RiskOver) > 0 {
+					fmt.Fprintf(out, ", %d risk override(s)", len(l.RiskOver))
+				}
+				fmt.Fprintln(out)
+				printWarnings(out, l.Warnings)
 			}
 			return nil
 		},
@@ -390,16 +440,17 @@ func connectorsVersionsCmd() *cobra.Command {
 				return err
 			}
 			var doc struct {
-				Items []struct {
-					Version int    `json:"version"`
-					Status  string `json:"status"`
-					At      string `json:"at"`
-					By      string `json:"by"`
-				} `json:"items"`
+				CurrentVersion *int `json:"current_version"`
+				Versions       []struct {
+					Version     int     `json:"version"`
+					State       string  `json:"state"`
+					CreatedAt   string  `json:"created_at"`
+					PublishedBy *string `json:"published_by"`
+				} `json:"versions"`
 			}
-			raw, err := builderRequest(cmd, c, f.jsonOut, http.MethodGet, connectorsAPI+"/custom/"+url.PathEscape(slug)+"/versions", nil, &doc)
+			raw, err := builderRequest(cmd, c, f.jsonOut, http.MethodGet, connectorsAPI+"/drafts/"+url.PathEscape(slug)+"/versions", nil, &doc)
 			if err != nil {
-				return unsupportedYet(err, "custom connector management")
+				return err
 			}
 			out := cmd.OutOrStdout()
 			if f.jsonOut {
@@ -407,10 +458,18 @@ func connectorsVersionsCmd() *cobra.Command {
 				return nil
 			}
 			var rows [][]string
-			for _, v := range doc.Items {
-				rows = append(rows, []string{fmt.Sprintf("v%d", v.Version), v.Status, v.At, orDash(v.By)})
+			for _, v := range doc.Versions {
+				state := v.State
+				if doc.CurrentVersion != nil && *doc.CurrentVersion == v.Version {
+					state += " (live)"
+				}
+				by := ""
+				if v.PublishedBy != nil {
+					by = *v.PublishedBy
+				}
+				rows = append(rows, []string{fmt.Sprintf("v%d", v.Version), state, v.CreatedAt, orDash(by)})
 			}
-			printRows(out, []string{"VERSION", "STATUS", "WHEN", "BY"}, rows)
+			printRows(out, []string{"VERSION", "STATE", "WHEN", "PUBLISHED BY"}, rows)
 			return nil
 		},
 	}
@@ -424,10 +483,9 @@ func connectorsPublishCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "publish <slug>",
 		Short: "Publish the draft of a custom connector",
-		Long: `Publishes the connector's open draft. --version is the version you expect to
-publish; if the draft moved on, the gateway refuses (exit 62) and nothing is
-published. Refused in an agent session (exit 10); a strict organisation asks for
-a passkey.`,
+		Long: `Makes the newest version of the connector's draft (or --version) the one calls
+use. Refused in an agent session (exit 10); a strict organisation asks for a
+passkey, and a version that declares less data than the live one always does.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if config.AgentMode() {
@@ -441,27 +499,16 @@ a passkey.`,
 			if err != nil {
 				return err
 			}
-			var drafts struct {
-				Items []struct {
-					ID          string `json:"id"`
-					NextVersion int    `json:"nextVersion"`
-				} `json:"items"`
-			}
-			if _, err := builderRequest(cmd, c, false, http.MethodGet, withQuery(connectorsAPI+"/drafts", map[string]string{"slug": slug}), nil, &drafts); err != nil {
-				return err
-			}
-			if len(drafts.Items) != 1 {
-				return fmt.Errorf("%d open drafts for %s; there must be exactly one (make one with `%s`)", len(drafts.Items), textsafe.Clean(slug), brand.Cmd("connectors import"))
-			}
-			expect := version
-			if expect == 0 {
-				expect = drafts.Items[0].NextVersion
+			body := map[string]any{}
+			if version > 0 {
+				body["version"] = version
 			}
 			var res struct {
 				Slug    string `json:"slug"`
 				Version int    `json:"version"`
+				Tools   int    `json:"tools"`
 			}
-			raw, err := builderRequest(cmd, c, f.jsonOut, http.MethodPost, connectorsAPI+"/drafts/"+url.PathEscape(drafts.Items[0].ID)+"/publish", map[string]any{"expectedVersion": expect}, &res)
+			raw, err := builderRequest(cmd, c, f.jsonOut, http.MethodPost, connectorsAPI+"/drafts/"+url.PathEscape(slug)+"/publish", body, &res)
 			if err != nil {
 				return err
 			}
@@ -469,12 +516,12 @@ a passkey.`,
 				printRaw(cmd.OutOrStdout(), raw)
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Published %s version %d\n", textsafe.Clean(res.Slug), res.Version)
+			fmt.Fprintf(cmd.OutOrStdout(), "Published %s version %d (%d tool(s))\n", textsafe.Clean(res.Slug), res.Version, res.Tools)
 			return nil
 		},
 	}
 	f.bind(cmd, "Print the gateway's answer as JSON")
-	cmd.Flags().IntVar(&version, "version", 0, "The version you expect to publish (default: the next one)")
+	cmd.Flags().IntVar(&version, "version", 0, "The version to publish (default: the newest)")
 	return cmd
 }
 
@@ -497,8 +544,8 @@ func connectorsDisableCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if _, err := builderRequest(cmd, c, f.jsonOut, http.MethodPost, connectorsAPI+"/custom/"+url.PathEscape(slug)+"/disable", map[string]any{}, nil); err != nil {
-				return unsupportedYet(err, "custom connector management")
+			if _, err := builderRequest(cmd, c, f.jsonOut, http.MethodPut, connectorsAPI+"/drafts/"+url.PathEscape(slug)+"/status", map[string]any{"enabled": false}, nil); err != nil {
+				return err
 			}
 			if !f.jsonOut {
 				fmt.Fprintf(cmd.OutOrStdout(), "Disabled %s\n", textsafe.Clean(slug))
@@ -527,9 +574,9 @@ func connectorsExportCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			raw, err := builderRequest(cmd, c, true, http.MethodGet, connectorsAPI+"/custom/"+url.PathEscape(slug)+"/export", nil, nil)
+			raw, err := builderRequest(cmd, c, true, http.MethodGet, connectorsAPI+"/drafts/"+url.PathEscape(slug)+"/export", nil, nil)
 			if err != nil {
-				return unsupportedYet(err, "custom connector management")
+				return unsupportedYet(err, "exporting a custom connector")
 			}
 			if outFile == "" {
 				printRaw(cmd.OutOrStdout(), raw)

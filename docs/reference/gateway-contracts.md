@@ -1378,6 +1378,463 @@ this client's decisions. The refusal codes `spec_invalid`, `spec_unsupported`,
 | `GET /api/v1/catalog/federated/{id}/review` | `{"counts": {"total", "needs_review", "pending", "pinned", ...}, "items", "next_cursor"}` |
 | `GET /api/v1/catalog/registry?q=&source=&cursor=` | `{"servers": [{"source_id", "name", "version", "status", "title", "description", "remotes", "installable_remotes", "packages": [{"registry_type", "identifier", "version"}]}], "next_cursor"}`; `remotes` is a count |
 | `POST /api/v1/catalog/registry/install` | `{"source_id", "name", "version"?, "via": "remote\|package"}`; `201` `{"kind", "version", "upstream_id", "slug", "job_id"}`, or `200` `{"kind": "wrap", "reason", "wrap": {"command", "args", "version", "note"}}` when the gateway cannot run it |
+| `POST /api/v1/connectors/import` | `{"url"}` or `{"text"}` (and `"endpoint"` for GraphQL); answers `{"format", "title", "spec_hash", "servers", "auth", "operations": [{"selector", "tool", "method", "path", "summary", "risk", "reasons", "read_candidate", "flagged", "suggested"}], "warnings"}` |
+| `POST /api/v1/connectors/drafts` | `{"source": {"url"\|"text", "endpoint"?}, "slug", "selection": [selector], "riskOverrides"?: {tool: {"risk", "reason"}}, "name"?, "category"?, "baseUrl"?, "docsUrl"?}`; `201` `{"slug", "service", "version", "summary": {"tools", "risk", "auth", "credentialFields"}, "warnings"}` |
+| `GET /api/v1/connectors/drafts/{slug}/preview` | `{"version", "requests"}`; `422` `quality_gate_failed` (exit 63) when the newest version fails the checks |
+| `POST /api/v1/connectors/drafts/{slug}/publish` | `{"version"?}`; answers `{"slug", "service", "version", "previous", "tools", "risk", "diff"}` |
+| `GET /api/v1/connectors/drafts?cursor=` | `{"connectors": [{"slug", "service", "status", "current_version", "spec": {"kind", "url"}, "watch", "created_at", "updated_at"}], "next_cursor"}` |
+| `GET /api/v1/connectors/drafts/{slug}` | `{"connector", "latest": {"version", "state", "selection", "risk_overrides", "warnings", "published_by", "published_at"}}` |
+| `GET /api/v1/connectors/drafts/{slug}/versions` | `{"current_version", "versions": [VERSION]}` |
+| `PUT /api/v1/connectors/drafts/{slug}/status` | `{"enabled": false}`; answers `{"connector"}` |
+
+`connectors export` needs `GET /api/v1/connectors/drafts/{slug}/export` (the
+connector's definition as JSON, secrets left out), which the gateway does not
+have yet; the command says so.
+
+Pages the CLI opens (no API call): `/workflows/{id}` (turn on, pre-approve),
+`/approvals/{id}` for a held step.
+
+```json
+INSTALLATION = {"id": "wfi_...", "name", "status": "draft|enabled|paused|disabled", "paused_reason": null|text,
+                "resource_id": null|text, "version": null|text, "custom_manifest_id": null|text,
+                "mcp_tool_name": null|text, "consecutive_failures", "failure_threshold", "last_run_at": null|time}
+TEMPLATE = {"resource_id", "slug", "name", "summary", "category", "version", "versions": [v], "services": [slug],
+            "required_connectors": [{"service", "purpose", "optional"}], "max_risk", "missing_connections"?: [slug]}
+RUN = {"id": "wfr_...", "installation_id", "status": "queued|running|held|succeeded|failed|cancelled|dead|skipped",
+       "mode", "outcome", "output"?, "error_code"?, "error"?, "finished_at": null|time}
+STEP = {"path", "seq", "step_id", "kind", "status": "running|succeeded|failed|held|denied|expired|skipped",
+        "attempt", "approval_id": null|text, "error_code", "error"}
+ANALYSIS = {"maxRisk", "permissions": [{"service", "tool", "risk"}], "preapprovableSteps": [step id],
+            "requiredFeatures": [key]}
+```
+
+A step in `held` waits for the approval at `/approvals/{approval_id}`. A `failed`
+or `dead` run with a `denied` or `expired` step exits 10 or 11.
+
+Trigger bindings that reach a workflow are `{"kind": "workflow_signal", "workflow", "signal",
+"correlate", "data"?}`; a workflow that starts from an event declares it in its manifest.
+
+Source: the gateway's `/api/v1/workflows` routes and `docs/reference/` on the
+integration branch.
+
+## Private networks
+
+`zuano networks` uses the administrator routes; mutations by an agent session
+are refused locally with exit 10, and a held write exits 12. A network is named
+by `name`, `slug` or `id`; the CLI lists networks and picks the id.
+
+| Request | Carries / answers |
+|---|---|
+| `GET /api/admin/networks` | `{"networks": [{"network": {"id", "slug", "name", "status", "dataClass", "settings", ...}, "agents": {"total", "online", "pending"}, "bindings", "health": "online\|degraded\|offline\|disabled", "lastSeenAt"}], "entitled"}` |
+| `POST /api/admin/networks` | `{"name", "description"?, "dataClass"?}`; `201` `{"network": {...}}`; `402 plan_required` without the add-on |
+| `GET /api/admin/networks/{id}` | the same entry as the list |
+| `DELETE /api/admin/networks/{id}` | `{"deleted": true}`; needs a passkey confirmation |
+| `POST /api/admin/networks/{id}/enrollment-tokens` | `{"uses"?, "ttlSeconds"? (60 to 86400), "requireApproval"?}`; `201` `{"id", "token": "nxt_...", "maxUses", "requireApproval", "expiresAt", "install": {"linux", "debian", "docker"?, "kubernetes"?}}`. The token is returned once and is not an MCP tool |
+| `GET /api/admin/networks/{id}/agents` | `{"agents": [{"id", "name", "status": "pending\|active\|revoked", "connected", "version", "os", "arch", "lastSeenAt", "enrolledAt", "keyNotAfter", ...}], "live"}`; `live` false means the connection state is the last stored one |
+| `POST /api/admin/networks/{id}/agents/{agent}/approve`, `/rotate`, `/revoke` | `{"reason"?}`; `200` `{"ok": true}`. The CLI turns an agent's name into its id first |
+| `GET /api/admin/networks/{id}/allowlist` | `{"drift", "targets": [{"name", "kind", "agents", "methods", "pathGlobs", "mcpTools", "bindings", "drift"}], "unserved": [name]}` |
+| `GET /api/admin/networks/{id}/bindings` | `{"bindings": [{"id", "kind": "connector\|mcp_server", "service", "target", "credentialsMode", ...}]}` |
+| `POST /api/admin/networks/{id}/bindings` | `{"kind", "service", "target", "credentialsMode"?: "agent\|gateway"}`; `201`. Built-in services are refused with `binding_not_supported` |
+| `DELETE /api/admin/networks/{id}/bindings/{binding}` | `{"deleted": true}`; the CLI finds the binding's id in the list by kind, service and target |
+| `GET /api/admin/networks/{id}/events?before=&limit=` | `{"events": [{"id", "agentId", "type", "details", "ts"}], "next"}`, newest first |
+| `GET /api/admin/networks/{id}/enrollment-tokens` | `{"tokens": [{"id", "createdAt", "expiresAt", "maxUses", "usesLeft", "requireApproval"}]}`: the tokens that can still be used, never a secret |
+| `GET /api/admin/networks/{id}/logs?agent=&target=&outcome=&since=&before=&limit=` | `{"logs": [{"id", "ts", "agent", "agent_id", "level", "event", "target", "method", "path", "status", "outcome", "code", "duration_ms", "audit_ref", "message"}], "next"}`, newest first; `since` and `before` are UTC timestamps, `limit` 1 to 200 (default 50); `next` is the `before` of the following page, or null |
+| `POST /api/admin/networks/{id}/test` | `{}`; `200` `{"results": [{"agent", "agent_id", "ok", "rtt_ms", "error"?}], "via": "broker"}`. The time is the gateway-to-broker round trip. An empty list means no agent is online (exit 34); `409` `network_disabled`; `503` `broker_unavailable` when the broker did not answer in time |
+
+`PATCH /api/admin/networks/{id}` (rename, settings, enable and disable) and
+`DELETE /api/admin/networks/{id}/enrollment-tokens/{token}` have no command: the
+first needs a passkey confirmation of the exact change, and revoking a token is
+not built yet. The contract test fails for any other network operation the
+document gains without a command.
+
+A call whose body or MCP result carries `reason` `network_offline` or
+`egress_unavailable` exits 34.
+
+Source: private networking plan (8.2 routes, 8.3 commands, 6.5 errors). The
+response wrappers, the token and binding request fields and the bindings
+`DELETE` query are this client's decisions.
+
+## Agent-to-agent
+
+Bearer auth. The plan names the registry, chain, graph and explain routes; it
+does not name a route that sends a message (the A2A proxy endpoint needs the
+organisation slug), so `a2a call` uses the one below, which is this client's
+decision. A refusal is `{"error": REASON, "message"}` or a task with `reason`;
+the reasons that have exit statuses are in the exit-code table (50 to 53, 10, 11,
+33). A held call answers `202` with the held-call document (exit 12).
+
+| Request | Carries / answers |
+|---|---|
+| `GET /api/a2a/agents?kind=&external=1` | `{"agents": [{"id", "slug", "name", "kind": "hosted\|org_service\|external", "status", "card_state", "signature", "pending_changes", "exposure", "skills": [{"id", "risk", "classification_source", "description"}], "on_card_change", "endpoint", "residency", "dlp_categories"}]}` |
+| `GET /api/a2a/agents/{slug}`, `GET /api/a2a/agents/{slug}/changes` | `{"agent": {...}}`; `{"changes": [{"id", "severity", "status", "at", "summary"}]}` |
+| `POST /api/a2a/agents` | `{"kind": "external\|org_service", "cardUrl", "auth": "none\|stored\|per_user"}`; `201` `{"agent": {"slug"}, "review_url"}` (a path or an address on the gateway) |
+| `GET /api/a2a/agents/{slug}/card?version=pinned\|live` | `{"card": {...}}` |
+| `POST /api/a2a/agents/{slug}/messages` | `{"skill", "message", "context_id"?, "wait_seconds"?, "files"?: [{"param", "file_id"}]}`; answers `{"task": TASK}`; with `Accept: text/event-stream` a stream of `data: {"task": TASK, "final": bool}` events |
+| `GET /api/a2a/chains?origin=me&status=&agent=` | `{"chains": [CHAIN]}` |
+| `GET /api/a2a/chains/{id}` | `{"chain": CHAIN}` |
+| `POST /api/a2a/chains/{id}/kill` | `{"reason"}`; `200`. Allowed for the origin, an administrator and an agent on its own chain |
+| `GET /api/a2a/graph?from=&to=&window=30d` | `{"nodes": [{"id", "name", "kind", "external"}], "edges": [{"from", "to", "allowed", "rule", "calls", "refusals", "approvals", "spend_eur"}]}` |
+| `GET /api/a2a/explain?from=&to=&skill=` | `{"decision": {"result": "allow\|deny\|approval", "reasons", "approvals", "ceilings", "edge": {"id", "file", "line"}}}` |
+
+```json
+TASK = {"id", "context_id"?, "state": "WORKING|INPUT_REQUIRED|AUTH_REQUIRED|COMPLETED|FAILED|CANCELED|REJECTED",
+        "reason"?, "message"?, "artifacts"?: [{"name", "parts": [{"text"} | {"file_id", "name"}]}],
+        "approval"?: {"approval_id", "approval_url", "effect": {"service", "tool", "risk"}}, "connect_url"?}
+CHAIN = {"id", "status", "origin", "depth", "started_at", "audit": {"verified"},
+         "budget": {"limits": {"tokens", "cost_eur", "tool_calls"}, "used": {...}},
+         "hops": [{"id", "parent", "depth", "caller", "callee", "skill", "external", "state", "duration_ms",
+                   "tokens", "cost_eur", "dlp_findings", "injection_flags",
+                   "effects": [{"service", "tool", "risk", "approval_id", "outcome"}]}]}
+```
+
+Pages the CLI opens (no API call): `/agents/a2a/{slug}`. Text from cards and
+agents is printed with control, bidirectional and zero-width characters
+removed.
+
+## Connector agent
+
+`zuano-connector` speaks to the gateway's agent-facing routes and to the
+broker. The plan leaves the byte-level choices below to the protocol document;
+these are the ones this client implements, so the gateway and broker must
+match them.
+
+Gateway routes (the agent authenticates with a 60-second Ed25519 JWT it signs
+itself: header `{alg: EdDSA, kid}`, claims `iss` agent id, `aud` the address
+called, `net`, `iat`, `exp`, `jti`):
+
+| Request | Carries / answers |
+|---|---|
+| `POST /api/networks/enroll` | `{token, sign_pub, enc_pub, name, version, os, arch, proto: [1], proof}` (keys are base64; `proof` is Ed25519 over `SHA-256("ctun.v1 enroll" ‖ the request without proof ‖ SHA-256(token))`); answers `{agent_id, network_id, org_id, org_slug, broker_url, gateway_jwks, gateway_kids, key_not_after}` |
+| `GET /api/networks/agents/rotate/challenge` | bearer JWT; answers `{nonce}` |
+| `POST /api/networks/agents/rotate` | bearer JWT; `{agent_id, new_sign_pub, new_enc_pub, nonce, old_kid, signature}`; the signature is the old key's over `SHA-256("ctun.v1 rotate" ‖ nonce ‖ new_sign_pub ‖ new_enc_pub)`; answers `{key_not_after}` |
+| `GET /.well-known/<brand>/ctun-gateway-keys` | a JWK set of `OKP`/`Ed25519` keys with `kid` |
+| `GET /api/networks/agents/config-hints` | bearer JWT; answers `{targets: [name]}` |
+
+The release host serves `<update.url>/connector/<channel>/manifest.json` and
+`manifest.json.sig` (base64 Ed25519 over the manifest bytes): `{version,
+published_at, min_proto, artifacts: [{os, arch, url, sha256, size}]}` pointing at
+bare binaries.
+
+Broker connection: `GET <broker>/v1/agent/connect` upgraded to WebSocket with
+subprotocol `ctun.v1`, `Authorization: Bearer <JWT>` (`aud` is the broker's
+origin) and `X-Agent-Id`. A refusal is an HTTP status with `{"error": CODE}`, or
+a close frame whose text is CODE: `agent_revoked`, `agent_unknown`, `key_expired`
+(the agent exits 3), `version_unsupported` (retried hourly), `network_disabled`
+(every 10 minutes).
+
+Frames are binary messages: `ver u8 | type u8 | flags u8 | reserved u8 |
+stream_id u32 | length u32 | payload`, big-endian, length at most 262144. Types:
+HELLO 1, HELLO_ACK 2, OPEN 3, DATA 4, END 5, CANCEL 6, ERROR 7, STATUS 8, DRAIN 9,
+WINDOW 10. Stream 0 carries HELLO, HELLO_ACK, STATUS and DRAIN.
+
+* `HELLO` (JSON): `{agent_id, network_id, name, proto, version, os, arch,
+  allowlist: {hash, targets: [{name, kind, methods?, path_globs?, mcp_tools?}]},
+  max_concurrency}`. `HELLO_ACK`: `{server_time (ms or RFC 3339), min_version,
+  heartbeat_s, drain, auto_update: off|patch|minor}`.
+* `OPEN` (JSON): `{routing, keys, gateway_kid, sealed_header, header_sig}` where
+  `routing` is `{request_id, target, kind, deadline_ms}` and `keys` is a list of
+  `{kid, enc, ct}`: the content key wrapped with HPKE (base mode, DHKEM X25519
+  and HKDF-SHA256, AES-256-GCM, `info` `"ctun.v1 request key " + request_id`) to
+  each agent key (`kid` is the first 8 bytes of SHA-256 of the signing key, in
+  hex). The sealed header is the request header JSON (fields in the plan's 5.4,
+  plus `spill {upload_url, file_id, max_bytes, expires_at_ms}` and `file_refs`)
+  under AES-256-GCM chunk 0. `header_sig` is Ed25519 by the gateway key over
+  `SHA-256("ctun.v1 header" ‖ SHA-256(len-prefixed routing ‖ keys ‖ sealed_header))`.
+* Chunks use the STREAM construction: nonce is a 4-byte prefix (the first four
+  bytes of `SHA-256(content key ‖ "request")`) and an 8-byte counter, and the
+  chunk kind (`H` header, `D` data, `F` final) is the associated data. `DATA`
+  frames carry data chunks; `END` carries the final chunk, a JSON trailer
+  `{sig}`: Ed25519 over `SHA-256("ctun.v1 end" ‖ the header digest ‖ rolling
+  digest)`, where the rolling digest starts at `SHA-256("ctun.v1 stream")` and
+  chains `SHA-256(previous ‖ chunk)` over the data chunks. A stream cut short, reordered or altered fails.
+* Responses start with a `DATA` frame flagged `0x01`: the encapsulated key (32
+  bytes, HPKE to `resp_pub`, `info` `"ctun.v1 response " + request_id`) followed
+  by the sealed response header `{request_id, status, headers, spilled?}`. The
+  response content key is the HPKE exporter `"ctun.v1 response key"` (32 bytes,
+  stream label `response`). `END` carries the final chunk, a trailer
+  `{agent_kid, sig, upstream_ms, agent_ms, bytes}`; `sig` is the agent's Ed25519
+  over `SHA-256("ctun.v1 response" ‖ request_id ‖ encapsulated key ‖ sealed
+  header ‖ rolling digest)`.
+* `WINDOW` (JSON `{credit_bytes}`) grants credit for DATA frames of a stream;
+  the initial window is 1 MiB each way, and the agent returns credit as it
+  consumes request chunks.
+* `ERROR` (JSON): `{code, retryable, dispatched, request_id?, message?}` with the
+  codes of the plan (4.6) plus `agent_busy` (retryable, not dispatched),
+  `body_too_large`, `file_fetch_failed`, `file_ref_unsupported` and
+  `spill_unavailable`.
+* `STATUS` every 60 seconds and on change: `{in_flight, paused, config_hash,
+  uptime_s, last_upstream_error?, version, allowlist, list_changed?: [target],
+  spill_unavailable?, policy_violations, logs?: [log lines]}`.
+* A `DRAIN` from the broker makes the agent reconnect after 0 to 5 seconds. On
+  shutdown the agent sends `DRAIN`, finishes running exchanges within
+  `shutdown_grace` and answers the rest with `agent_shutdown`.
+
+## MCP firewall
+
+Bearer auth. The session and snapshot documents are signed (`X-Content-Signature`,
+`X-Content-Signature-Key-Id`) with the firewall's own key ring, published at
+`GET /.well-known/zuano-policy-keys` as `{"keys": [{"kid", "alg": "ed25519",
+"publicKey"}]}` (separate from `/.well-known/zuano-signing-keys`). The CLI pins that
+ring on first use, apart from the download keys, and `zuano config trust-key
+--firewall` reviews a change. Each signed body carries `"purpose"`: `fw-session` for
+the session and `fw-snapshot` for the snapshot, and a document whose purpose is not
+the one it is used for is refused. A session that does not verify ends the command
+before any tool is served (exit 4); a snapshot that does not verify is ignored.
+
+| Request | Carries / answers |
+|---|---|
+| `POST /api/fw/local/session` | `{"slug"?, "fingerprint", "packageSpec"?, "installId", "agentId"?}`; signed `{"upstream": {"id", "slug"}, "status": "active\|pending\|unknown\|quarantined", "adminUrl"?, "settings": {"onDefinitionChange": "block\|warn", "offline": "deny\|allow_read_pinned", "unknown": "allow\|deny", "denyTools": [glob], "fastReads"?: bool}, "pins": [{"kind": "tool", "name", "hash", "state": "active", "risk": "read\|write\|destructive\|outward", "definition"}]}`. `quarantined` ends the command with exit 44 |
+| `POST /api/fw/local/changes` | `{"upstream", "changes": [{"kind": "tool", "name", "change": "added\|modified\|removed", "oldHash"?, "newHash"?, "definition"?}]}`; `200` |
+| `POST /api/fw/local/calls` | `{"upstream", "tool", "sessionRef", "arguments"}` (or `"argumentsDigest"` and `"localFindings"` with `--screen local`); answers `{"decision": "allow\|deny\|pending\|redact", "callId"?, "reason"?, "message"?, "approval_id"?, "url"?, "arguments"?}` |
+| `POST /api/fw/local/calls/{callId}/result` | `{"error", "content"}` (or `"digest"` and `"localFindings"`); answers `{"decision": "allow\|redact\|withhold", "content"?, "message"?}`. A result the gateway cannot check is withheld |
+| `POST /api/fw/local/snapshot` | `{"upstream"}`; signed `{"upstream", "digest", "expiresAt", "tools": [{"name", "hash", "risk"}], "deny": [glob]}`. Asked for only when the session has `fastReads`; the shim reuses it for 60 s or until `expiresAt`, whichever is first |
+| `POST /api/fw/local/audit-batch` | `{"upstream", "sessionRef", "entries": [{"event": "call\|result", "callId", "tool", "at", "risk"?, "decision"?, "argumentsDigest"?, "snapshot"?, "findings"?, "severity"?, "digest"?, "error"?}]}`; `200`. Sent every 10 s, at 50 entries and on exit; a failed send is retried with the next batch (at most 5000 entries are kept) |
+| `GET /api/fw/local/requirements` | `{"requiredRouting": bool}`; `zuano doctor` fails while an agent has an MCP server that is not routed. `404` means not required |
+| `GET /api/firewall/upstreams?status=`, `GET /api/firewall/upstreams/{id\|slug}` | `{"upstreams": [UPSTREAM]}`, `{"upstream": UPSTREAM + {"settings", "endpoints", "connection", "hosting"}}`; UPSTREAM is `{"id", "slug", "name", "source": "url\|repo\|local\|package", "transport", "endpoint", "packageSpec", "status": "pending\|active\|quarantined\|disabled", "authMode", "exposure", "serviceTags", "toolCount", "pendingChanges", "pendingDefinitions", "requestedBy", "approvedBy", "approvedAt", "createdAt"}` |
+| `POST /api/firewall/upstreams` | `{"slug", "name", "url"}` or `{"slug", "name", "package"}`, plus `"authMode"?: "none\|stored\|per_user"` and `"tags"?`; `201` `{"upstream", "jobId"?}`, `jobId` for a package build. Step-up `mcp_server_register` |
+| `POST /api/firewall/upstream-requests` | as above plus `"reason"`; `201` `{"upstream"}`; `403` `member_requests_off` |
+| `POST /api/firewall/upstreams/{id}/approve`, `.../quarantine`, `.../release`, `.../discover` | `{"upstream", "jobId"?}`, `{"upstream"}`, `{"upstream"}` (step-up `firewall_release`), `{"outcome": "checked\|skipped\|failed", "changes"}`; no body |
+| `POST /api/firewall/upstreams/{id}/deploy` | `202` `{"jobId"}` |
+| `GET\|PUT /api/firewall/upstreams/{id}/env` | `{"names": [text]}`; `PUT` takes `{"env": {NAME: value}}` (at most 30, values 1 to 8192 bytes; an empty object removes them); step-up `credential_write` |
+| `GET /api/firewall/upstreams/{id}/definitions?state=&kind=` | `{"definitions": [{"kind", "name", "defHash", "state": "pinned\|pending\|quarantined\|rejected\|removed\|superseded", "risk", "riskSource", "allow", "executor", "needsReview", "definition", "screen", "decidedBy", "decidedAt", "lastSeenAt"}]}`; without `state`, the live ones (pinned, pending, quarantined) |
+| `POST /api/firewall/upstreams/{id}/definitions/decide` | `{"items": [{"kind", "name", "defHash", "decision": "approve\|reject"}]}` (1 to 500); `{"approved", "rejected", "skipped"}`; approving needs step-up `firewall_pin_approve` for exactly the approved items |
+| `POST /api/firewall/definitions/accept` | `{"upstreamIds": [id], "defHashes": [hash]}` (1 to 500 each, ids rather than slugs); `{"approved", "skipped", "upstreams", "setHash"}`; step-up `firewall_pin_approve` for that set |
+| `GET /api/firewall/changes?status=&upstream=&limit=`, `GET /api/firewall/changes/{id}` | `{"changes": [{"id", "upstream", "upstreamId", "kind", "name", "change": "added\|removed\|modified\|server_changed", "severity", "risk", "status": "open\|approved\|rejected\|auto_resolved", "detectedBy", "detectedAt", "decidedBy", "decidedAt", "oldHash", "newHash"}]}`, `{"change": {... + "diff", "screen", "classifier"}}` |
+| `GET /api/firewall/shadow` | `{"servers": [{"name", "transport": "http\|stdio", "host", "command", "devices"}], "source": "device_reports\|none"}` |
+
+The `/api/firewall` routes are served under `/api`, not `/api/v1`, and are in
+the OpenAPI document under an `/api` server. Their refusals are the v1
+documents; the 15 codes added with them are `member_requests_off` (`403`),
+`upstream_not_found`, `change_not_found`, `definition_not_found` (`404`),
+`upstream_exists`, `upstream_not_active`, `upstream_not_pending`,
+`upstream_not_quarantined`, `definition_not_decidable`, `deploy_running` (`409`),
+`env_name_invalid`, `federation_refused`, `tool_list_too_large`,
+`upstream_source_invalid` (`422`) and `hosting_unavailable` (`503`). They take
+no exit status of their own: `member_requests_off` ends with 10, the rest with
+1. The slugs `local`, `oauth`, `mcp`, `new`, `changes` and `shadow` are
+reserved. The routes answer a browser session or CLI login of an
+administrator only; an agent credential gets `403`. Source: the gateway's
+`lib/api/contract/firewall.ts` and `lib/mcp-firewall/admin/schemas.ts` at
+78722ba.
+
+A remote server is reached at `{gateway}/api/fw/{slug}/mcp` with the caller's
+own Bearer credential; the gateway holds the server's credentials, or, for a
+server a person connects their own account to, answers a call made before that
+with `-32042` (see MCP sessions and URL elicitation). A refusal reason `tool_definition_changed` exits 43,
+`upstream_quarantined` and `registry_server_deleted` exit 44, and
+`denied_by_policy`, `tool_not_pinned` and the other reasons in the exit-code
+table exit 10.
+
+With `fastReads` the shim decides a call itself when the tool is pinned with
+the hash the snapshot lists, is classified `read` and no `deny` glob matches;
+the call id starts with `fast-`, the result is screened on the machine and
+only digests are audited. Writes, and any call made with a missing, stale or
+unverifiable snapshot, are decided by the gateway.
+
+Pages the CLI opens (no API call): `/firewall/changes/{id}` and
+`/api/fw/oauth/start?upstream={slug}`.
+
+The offline file `~/.config/zuano/firewall.yaml` is the `firewall:` and `dlp:`
+sections of the policy document, in the spelling of the gateway's
+`lib/mcp-firewall/policy-section.ts`: snake_case keys, closed objects, the same
+enums and bounds (embedded as `internal/mcpwrap/schema/firewall-sections.json`;
+a test lists the gateway's upstream keys against it, and
+`internal/mcpwrap/testdata/policy-sections.yaml` is the gateway's own example).
+A section written for an organisation therefore loads offline. Offline it
+enforces `on_definition_change` (`block` or `warn`; `auto` is refused),
+`new_tools` (`hidden`, or `auto_read_only` to pin a tool classified read at
+once), `tools.allow`, `tools.deny` and `tools.classify` (globs as the gateway
+reads them: `*` any run, `?` one character), `approvals.people_require_approval`
+(there is no second person offline, so such a call is refused) and the named
+`dlp` profile (a custom regex or dictionary rule, and `secrets`, `pii` and
+`financial` through the redaction rules of session upload; an `approval`
+action blocks, `external` is refused, and an upstream without a profile gets
+the gateway's default: secrets are blocked going out and redacted coming
+back). Settings that act on a gateway session (`tags`, `exposure`, `prompts`,
+`elicitation`, `sampling`, `roots`, `logging`, `instructions`, `token_exchange`,
+`rate`, the timeouts, `resources`, and the organisation-wide keys) are
+validated and have no effect without one. The earlier `inbound: withhold|warn`
+is not a gateway setting and is refused; a result that tells the model what to
+do is always withheld.
+
+Source: MCP firewall plan (routes, settings, decisions, exit codes) and the
+gateway's `lib/mcp-firewall/policy-section.ts`. The `/api/firewall/*` wrappers,
+the session request fields and the page paths are this client's decisions.
+
+## Evaluations
+
+Bearer auth. Routes are the plan's; where it leaves the body open the shape is
+this client's decision, and the gateway should produce the same field names for
+statistics as the conformance vectors do (`internal/evals/testdata/conformance`).
+Refusals follow the billing contract (402 `plan_required` and `limit_reached`
+exit 30, `quota_exceeded` and `spend_cap_reached` exit 31, 429 `rate_limited`
+exit 13). An agent principal's spending mutation is refused unless the
+organisation allows it.
+
+The config schema is the gateway's `public/schemas/evals/v1.json`, embedded as
+`internal/evals/schema/evals-v1.json` and pinned by SHA-256
+(`internal/evals/schema/evals-v1.sha256`; `make gen-evals-schema` copies both).
+The pinned copy is the one of ab79806, `649ef54419f5c8850fdd8096789417a13a8eba9b793b548e86c002a3547757a2`,
+which adds the `refusal_classifier` assertion (the gateway's classifier
+without a phrase list; `refusal` keeps the phrase list). The assertion vectors
+in `conformance/assertions.json` are the gateway's own and already include it.
+
+| Request | Carries / answers |
+|---|---|
+| `GET /api/evals/settings` | `{"agents_may_run": bool}`; read before `run` and `optimize` when `ZUANO_AGENT` is set |
+| `GET /api/evals/suites?target=skill:slug` | `{"suites": [{"id", "slug"}]}` |
+| `POST /api/evals/runs` | `{"suiteId", "cells"?: [{"provider", "model"}], "repeats"?, "cache", "trigger": "manual\|ci", "ci"?: {"provider", "repo", "sha", "ref", "pr"}}`; `202` `{"runId", "estimate": {"units", "cost_nano"}}` |
+| `GET /api/evals/runs/{id}` | `{"run": {"id", "status": "queued\|running\|succeeded\|failed\|cancelled", "error"?, "url"?, "summary": {"cells": [CELL]}, "totals": {"units", "cached", "cost_nano"}, "gate_result": {"passed", "failures": [{"code": "run_failed\|regression\|threshold\|inconclusive", "message", "exit"?}]}}}` |
+| `GET /api/evals/runs/{id}/compare?baseline=<run\|ref>` | `{"comparison": [COMPARISON]}` |
+| `GET/PUT /api/evals/baselines/{suite}/{ref}` | `PUT {"runId"}`; `GET` `{"baseline": {"ref", "run_id", "set_by", "set_at"}}`; moving a protected ref needs an administrator |
+| `POST /api/evals/datasets` | `{"name", "sensitivity"}`; `201` `{"dataset": {"id"}}` |
+| `GET /api/evals/datasets/{id}/versions` | `{"versions": [{"seq"}]}` |
+| `POST /api/evals/datasets/{id}/versions` | `{"cases": [CASE]}`; `201` `{"version": {"seq", "case_count"}}` |
+| `GET /api/evals/datasets/{id}/versions/{seq}/cases` | `{"cases": [CASE]}` |
+| `POST /api/evals/optimize` | `{"suiteId", "slot", "candidates", "repeats", "overfitThreshold", "useTestSplit", "models"?}`; `202` `{"optimizeId", "estimate": {"units"}}` |
+| `GET /api/evals/optimize/{id}` | `{"optimize": {"id", "status", "error"?, "result": {"winner", "base": {"train", "validation"}, "candidates": [{"id", "train", "validation", "test"?, "has_test"?, "overfit", "leakage", "diff"}]}}}` |
+| `POST /api/evals/optimize/{id}/apply` | `{"candidate", "sink"?}` |
+| `GET /api/evals/review-queues?suite=` | `{"queues": [{"id", "name", "status", "open_items"}]}` |
+| `GET /api/evals/leaderboards/{suite}?split=&tag=` | `{"entries": [{"entry_key", "metric", "value", "ci_low"?, "ci_high"?, "rating"?, "n", "cost_per_pass_nano"?}]}` |
+
+```json
+CASE = {"kind", "key"?, "name", "input", "should_trigger"?, "expected_choice"?, "fixtures"?, "expected"?: {"assertions", "rubric", "reference"},
+        "split"?, "tags"?, "weight"?}                    // the zuano.evals/v2 line format
+CELL = {"cell", "split", "n", "errors", "mean", "stddev", "pass_rate", "pass_low", "pass_high", "pass_at_k", "pass_pow_k",
+        "flaky"?, "trigger"?: {"precision", "recall", "f1", "tp", "fp", "fn", "tn"}, "input_tokens", "output_tokens", "cost_nano", "mean_latency_ms"}
+COMPARISON = {"a", "b", "split", "pairs", "mean_delta", "ci_low", "ci_high", "p_value", "adjusted_p", "wins", "losses", "ties",
+              "mcnemar_p", "only_a", "only_b", "significant", "regression", "inconclusive", "need_pairs"}
+```
+
+Pages the CLI opens (no API call): `/evals/review/{queue id}`. The gateway
+removes the `/api/marketplace/skills/{id}/evals` routes and the skill eval
+tables; the CLI no longer calls them.
+
+## Triggers
+
+Bearer auth. The routes and the fields of a trigger type are the plan's; the
+wrappers and the way a list is filtered are this client's decisions. Lists
+take comma-separated values (`userIds=a,b`). A held write (an agent creating a
+trigger that sends data out) answers `202` with the held-call document (exit 12).
+
+| Request | Carries / answers |
+|---|---|
+| `GET /api/v1/trigger-types?service=&kind=&q=` | `{"types": [TYPE], "catalogVersion"}` |
+| `GET /api/v1/trigger-types/{slug}` | `{"type": TYPE}` |
+| `POST /api/v1/triggers` | `{"type", "config", "connectedAccountId"?, "userId"?, "binding": {"kind": "automation", "automationId"} \| {"kind": "subscription", "url", "description"?} \| {"kind": "agent_run", "prompt", "agentResourceId"?} \| {"kind": "deliver"}}`; `201` `{"triggerId", "registration": {"status": "active\|failed\|manual\|expired", "method", "manualSteps"?: [text]}}`; `409` `scope_missing` before anything is created |
+| `GET /api/v1/triggers?userIds=&connectedAccountIds=&types=&authConfigIds=&triggerIds=&showDisabled=&cursor=` | `{"triggers": [{"id", "type", "enabled", "connectedAccountId", "binding": {"kind"}, "registration": {"status"}}], "nextCursor"?}` |
+| `DELETE /api/v1/triggers/{id}`, `POST /api/v1/triggers/{id}/retry-registration` | `200`; retry answers `{"registration": {"status", "manualSteps"?}}` |
+| `GET /api/v1/triggers/stream?trigger_id=&type=&connected_account_id=&service=&user_id=` | `text/event-stream`; each message has `id: <event id>`, `event: <type>` and `data:` an envelope; `:` lines are heartbeats; `Last-Event-ID` resumes from the last 24 hours; `401` for a session without an API key, `429` `rate_limited` with `Retry-After` over 3 streams per key |
+
+```json
+TYPE = {"slug", "service", "title", "description", "kind": "webhook|poll", "latency": "realtime|polling", "pollIntervalSec"?,
+        "config": JSON_SCHEMA, "output": JSON_SCHEMA, "sample", "requiresEndpointSetup", "perRecipientAuthorization", "minRole",
+        "registration": {"method": "api|app_events|watch|poll|manual"}}
+ENVELOPE = {"id", "type", "version": 1, "timestamp", "metadata": {"trigger_id", "trigger_type", "connected_account_id",
+            "auth_config_id", "user_id", "org_id", "project_id", "trace_id"}, "data"}
+```
+
+Forwarded events are signed as Standard Webhooks: HMAC-SHA256 over
+`{webhook-id}.{webhook-timestamp}.{raw body}` with the key in `whsec_<base64>`,
+header `webhook-signature: v1,<base64>`, a 300 second tolerance. Tool inputs for
+`zuano generate` come from `GET /api/integrations` (each tool's `inputSchema`).
+
+## Builder: auth configs, accounts, links and sessions
+
+Bearer auth, all under `/api/v1`. The plan names the routes and the objects;
+the request and response wrappers (`items` and `nextCursor` for lists, the
+singular object name for one) and the flag-to-field mapping are this client's
+decisions. A refusal is `{"error": CODE, "message"}`. The builder refusal codes
+are `auth_config_required`, `auth_config_invalid`, `auth_config_disabled`,
+`account_config_mismatch`, `policy_widening`, `request_state_invalid`,
+`idempotency_key_reused`, `idempotency_in_progress`, `refresh_requires_custom_app`,
+`callback_not_allowed`, `zdr_conflict`, `config_conflict` and
+`approval_unavailable`; the CLI maps them by HTTP class and adds no exit
+status: 400, 409 and 422 exit 1, 403 exits 10, 402 exits 30 or 31, 429 exits 13,
+and a held write (`202`) exits 12.
+
+| Request | Carries / answers |
+|---|---|
+| `GET /auth-configs?service=&search=&projectId=&showDisabled=&limit=&cursor=` | `{"items": [AUTH_CONFIG], "nextCursor"?}` |
+| `POST /auth-configs` | `{"service", "name", "type", "scheme", "scopes"?, "credentialSource"?, "redirectHost"?, "projectId"?, "shareWithProjects"?, "isDefault"?, "secrets"?: {field: value}}`; `201` `{"authConfig"}` |
+| `GET /auth-configs/{id}`, `PATCH /auth-configs/{id}` | `{"authConfig"}`; PATCH takes `name`, `scopes`, `redirectHost`, `shareWithProjects`, `isDefault` |
+| `POST /auth-configs/{id}:enable`, `POST /auth-configs/{id}:disable` | `{}` or `{"suspendAccounts": true}`; `DELETE /auth-configs/{id}` |
+| `PUT /auth-configs/{id}/secrets`, `POST /auth-configs/{id}/secrets:rotate` | `{"fields": {name: value}, "graceSeconds"?}` |
+| `GET /services/{service}/auth-config-fields?scheme=&requiredOnly=` | `{"scheme", "fields": [{"key", "label", "required", "secret", "kind"}], "scopes": {"available", "default", "required"}, "redirectUri", "managedAvailable"}` |
+| `GET /connected-accounts?userId=&service=&authConfigId=&status=&alias=&cursor=` | `{"items": [ACCOUNT], "nextCursor"?}` |
+| `GET\|PATCH\|DELETE /connected-accounts/{id}` | `{"account"}`; PATCH takes `alias`, `isPrimary` |
+| `PATCH /connected-accounts/{id}/credentials` | `{"credentials": {name: value\|null}}` |
+| `POST /connected-accounts:import` | `{"userId", "service", "authConfigId", "alias"?, "credentials"}`; `201` `{"account"}` |
+| `POST /connected-accounts:importBatch` | `{"rows": [import body]}`, at most 1000; `202` `{"jobId"}` |
+| `POST /connect-links`, `GET /connect-links/{id}` | `{"userId", "service", "authConfigId"?, "alias"?, "callbackUrl"?, "scopes"?, "expiresIn"? (seconds)}` answers `{"id", "url", "expiresAt"}`; `GET` answers `{"status", "connectedAccountId"?, "error"?}` |
+| `POST /sessions`, `GET /sessions?userId=&limit=&cursor=` | the session policy plus `userId` (`toolkits`, `tools`, `risk`, `authConfigs`, `connectedAccounts`, `multiAccount`, `identity`, `preset`, `preload`, `sandbox`, `memory`, `ttl`, `metadata` or `configId`); `201` `{"session": SESSION}`; the list answers `{"items": [SESSION], "nextCursor"?}` |
+| `GET\|PATCH\|DELETE /sessions/{id}` | `{"session"}`; PATCH carries the changed blocks and `expectedConfigVersion`; a stale version is `409` `config_conflict` |
+| `GET /sessions/{id}/config-history`, `GET /sessions/{id}/toolkits` | `{"items": [{"version", "at", "by", "summary"}]}`; `{"items": [{"service", "connected", "accounts"}]}` |
+| `POST /sessions/{id}/tokens`, `DELETE /sessions/{id}/tokens/{tokenId}` | `{"expiresIn"? (seconds)}` answers `{"token", "tokenId", "expiresAt", "mcp": {"url"}}`, the token shown once |
+| `GET\|POST /session-configs`, `GET\|PATCH\|DELETE /session-configs/{id}` | `{"name", "policy"}` (PATCH also `propagate`); answers `{"id", "version"}`; lists `{"items": [{"id", "name", "version"}]}` |
+
+```json
+AUTH_CONFIG = {"id", "projectId"?, "service", "name", "type", "scheme", "credentialSource", "scopes", "redirectHost",
+               "shareWithProjects", "isDefault", "enabled", "secretFields": [{"key", "set", "updatedAt", "hint"?}]}
+ACCOUNT = {"id", "service", "alias"?, "status", "ownerKind", "userId"?, "authConfigId", "displayName"?, "isPrimary"}
+SESSION = {"id", "userId", "identity", "configVersion", "createdAt", "lastUsedAt", "mcp": {"url"}}
+```
+
+Secret values are never in a response: `secretFields` carries only whether
+each is set. Ids are `ac_`, `ca_`, `lnk_`, `ses_` and `scf_` followed by the
+identifier; the CLI refuses an argument with another prefix before sending it.
+
+## Recipes
+
+Bearer auth, under `/api/v1`, as the gateway's OpenAPI document describes them.
+The gateway's signed Gmail recipe (`contract-fixtures/recipes/gmail-send-email.json`)
+is the shape the CLI verifies.
+
+| Request | Carries / answers |
+|---|---|
+| `GET /recipes?service=&q=&source=&status=&cursor=&limit=` | `{"items": [SUMMARY], "nextCursor"?}`; no other query parameter is accepted |
+| `GET /recipes/{id}?version=` | `{"recipe": RECIPE}`; by id only |
+| `GET /recipes/{id}/versions` | `{"versions": [{"version", "title", "contentHash", "createdAt"}]}` |
+| `GET /org/recipe-settings`, `PUT /org/recipe-settings` | `{"serveRecipes": "all\|org_only\|off"}`; PUT takes that one field |
+| `GET /recipes/keys` | public, `Cache-Control: public, max-age=300`: `{"keys": [{"keyId", "alg": "ed25519", "publicKey": base64}]}` |
+| `GET /recipes/{id}/diff?from=&to=&against=version\|platform` | `{"diff": {"recipeId", "against", "from", "to", "changed", "title", "useCase", "difficulty": null or {"from", "to"}, "primaryTools": {"added", "removed"}, "relatedTools", "steps": [{"order", "change": "added\|removed\|changed", "before", "after"}], "pitfalls": {"added", "removed"}}}`; `against=platform` takes no `from` or `to` |
+| `POST /recipes/{id}:promote` | `{"version"?}`; `201` `{"skill": {"id", "slug", "url"}, "versionId", "semver", "casesCopied", "casesSkipped"?}`. Browser session only: with another credential the gateway answers `403` `browser_session_required`, which `recipes promote` reports as needing the dashboard (exit 10) and does not retry |
+
+```json
+SUMMARY = {"id", "slug", "title", "useCase", "services", "source", "status", "version", "stepCount", "pitfallCount", "updatedAt"}
+RECIPE = {"id", "slug", "version", "currentVersion", "latestVersion", "services", "source": "platform|mined|org", "overrides", "status",
+          "contentHash": hex sha256, "signature": {"keyId", "signature": base64, "scope": "platform|org", "orgId": string|null} | null,
+          "editable", "title", "useCase", "difficulty": {"level", "reason"}, "primaryTools", "relatedTools",
+          "steps": [{"order", "kind", "condition"?, "fallbackFor"?, "tool", "instruction"}],
+          "pitfalls": [{"tool", "errorCodes"?, "text", "fix"}], "createdAt", "updatedAt"}
+```
+
+`contentHash` is the hex SHA-256 of the canonical JSON (keys in UTF-16 order, no
+whitespace) of `{title, useCase, difficulty, primaryTools, relatedTools, steps,
+pitfalls}` as served. The signature is Ed25519, base64, over the canonical JSON
+of `{contentHash, orgId, recipeId, scope, version}`: the recipe's `id` and
+`version`, the hash, and the signature's `scope` and `orgId` (null for a platform
+recipe). The key is the one in the published set with the signature's `keyId`.
+A step or pitfall field the CLI does not know stays in the hash, so a recipe
+that carries one verifies only if the gateway signed it.
+
+## Catalog and custom connectors
+
+Bearer auth. The routes are the plan's; the wrappers and the draft fields are
+this client's decisions. The refusal codes `spec_invalid`, `spec_unsupported`,
+`connector_slug_taken`, `connector_version_conflict`, `quality_gate_failed`,
+`agent_not_allowed` and `meta_executor_blocked` are in the exit-code table.
+
+| Request | Carries / answers |
+|---|---|
+| `GET /api/v1/catalog/browse?q=&source=&cursor=` | `{"cards": [CARD], "total", "next_cursor", "facets"}`; `source` is `native`, `custom`, `composio`, `pipedream`, `zapier`, `arcade` or `registry` |
+| `GET /api/v1/catalog/services/{key}` | `{"service": CARD}`; `CARD` is `{"key", "name", "category"?, "summary"?, "sources": [{"source", "label", "ref", "state": "installed\|available", "action", "toolCount", "riskCounts", "setupUrl"}], "preferred": source\|null, "showAll"}` |
+| `GET /api/v1/catalog/federated`, `GET /api/v1/catalog/federated/{id}` | `{"catalogs": [CATALOG]}`; `{"catalog": CATALOG}`; `CATALOG` is `{"id", "vendor", "credential_mode", "status", "settings", "last_verified_at", "error_code", "shared_note", "cost_note", "apps": [{"vendor_app", "upstream_id", "enabled", "canonical_service"}]}` |
+| `POST /api/v1/catalog/federated` | `{"vendor": "composio\|pipedream\|zapier\|arcade", "credentials": {...}, "credential_mode": "shared\|per_user"}`; `201` `{"catalog"}`; the credential is write-only |
+| `POST /api/v1/catalog/federated/{id}/apps` | `{"apps": [{"vendor_app"}]}`; `{"apps": [{"vendor_app", "status", "upstream_id", "code", "message"}]}`, `422` when no app could be enabled |
+| `GET /api/v1/catalog/federated/{id}/review` | `{"counts": {"total", "needs_review", "pending", "pinned", ...}, "items", "next_cursor"}` |
+| `GET /api/v1/catalog/registry?q=&source=&cursor=` | `{"servers": [{"source_id", "name", "version", "status", "title", "description", "remotes", "installable_remotes", "packages": [{"registry_type", "identifier", "version"}]}], "next_cursor"}`; `remotes` is a count |
+| `POST /api/v1/catalog/registry/install` | `{"source_id", "name", "version"?, "via": "remote\|package"}`; `201` `{"kind", "version", "upstream_id", "slug", "job_id"}`, or `200` `{"kind": "wrap", "reason", "wrap": {"command", "args", "version", "note"}}` when the gateway cannot run it |
 | `POST /api/connectors/import` | `{"url"}` or `{"text", "format"}`; answers `{"draftId", "revision", "format", "operations": [{"id", "method", "path", "summary", "risk"?}], "warnings"}` |
 | `PATCH /api/connectors/drafts/{id}` | `{"expectedRevision", "selection": {"operations": [id]} \| {"suggest": true}, "slug"?, "authConfigId"?, "riskOverrides"?: {tool: {"class", "reason"}}}` |
 | `POST /api/connectors/drafts/{id}/preview` | `{}`; answers `{"tools": [{"name", "risk", "method", "path"}], "quality": {"passed", "issues"}, "version"}` |

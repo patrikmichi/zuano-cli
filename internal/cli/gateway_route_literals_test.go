@@ -168,11 +168,7 @@ func gatewayPathUses(t *testing.T) []routeUse {
 // An entry fails TestPendingGatewayRoutesAreStillMissing as soon as the route
 // is in gateway-routes.txt, so the list cannot outlive the gap.
 var pendingGatewayRoutes = []string{
-	"GET /api/v1/connectors/custom",
-	"GET /api/v1/connectors/custom/{}",
-	"GET /api/v1/connectors/custom/{}/versions",
-	"POST /api/v1/connectors/custom/{}/disable",
-	"GET /api/v1/connectors/custom/{}/export",
+	"GET /api/v1/connectors/drafts/{}/export",
 }
 
 func pendingRoutes() []gatewayRoute {

@@ -46,3 +46,14 @@ changed their flags or their output.
   is `succeeded`; `--set` is sent when the draft is accepted, not when drafting
   starts. `from-session list` shows what each capture is for (`cases for <skill>`
   or `new skill`) instead of the skill's name.
+- **`zuano connectors`** works with the gateway's draft model.
+  - `import` takes the operation selectors that `--list` prints (for example
+    `GET /pets`) instead of ids; the slug comes from the API's title unless
+    `--slug` is given; `--endpoint` names where GraphQL operations are posted;
+    a `--risk` override needs a reason of at least 10 characters.
+  - `--auth-config` is not supported by this gateway and is refused; give
+    credentials to the connector after the draft exists.
+  - `publish` publishes the newest version, or `--version N`.
+  - `show`, `list`, `versions` and `disable` read and use the gateway's own
+    fields. `list --cursor` pages.
+  - `export` says the gateway does not support it yet.

@@ -429,6 +429,9 @@ type StepUpChallenge struct {
 	// this exact change.
 	Action string
 	Digest string
+	// ConfirmURL is the page that confirms this change, as the gateway sent
+	// it; empty from a gateway that has none.
+	ConfirmURL string
 	// Gateway is the origin the challenge came from, where the console is.
 	Gateway string
 }
@@ -489,10 +492,10 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 	}
 	_ = resp.Body.Close()
 	var challenge *StepUpRequiredError
-	if !errors.As(refusal, &challenge) || c.stepUp == nil {
+	if !errors.As(refusal, &challenge) || c.stepUp == nil || challenge.Refused {
 		return nil, refusal
 	}
-	if err := c.stepUp(req.Context(), StepUpChallenge{Action: challenge.Action, Digest: challenge.Digest, Gateway: c.GatewayURL}, c); err != nil {
+	if err := c.stepUp(req.Context(), StepUpChallenge{Action: challenge.Action, Digest: challenge.Digest, ConfirmURL: challenge.ConfirmURL, Gateway: c.GatewayURL}, c); err != nil {
 		return nil, err
 	}
 	retry, err := cloneRequest(req)

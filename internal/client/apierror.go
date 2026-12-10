@@ -186,8 +186,13 @@ func (e *QuotaExceededError) Error() string {
 // signed-in browser, never by the CLI: Action names what is confirmed and
 // Digest binds the confirmation to this exact change.
 type StepUpRequiredError struct {
-	Action    string
-	Digest    string
+	Action string
+	Digest string
+	// ConfirmURL is the page that confirms this very change, when the gateway
+	// made one; it is on the gateway's own origin, which the caller checks.
+	ConfirmURL string
+	// Refused is set when the person answered the confirmation with no.
+	Refused   bool
 	RequestID string
 }
 
@@ -195,6 +200,9 @@ type StepUpRequiredError struct {
 func (e *StepUpRequiredError) ExitCode() int { return ExitStepUp }
 
 func (e *StepUpRequiredError) Error() string {
+	if e.Refused {
+		return "the confirmation was refused in the console, so nothing was changed" + requestIDSuffix(textsafe.Clean(e.RequestID))
+	}
 	msg := "this action needs a passkey confirmation from a person in the console"
 	if e.Action != "" {
 		msg = "this action (" + textsafe.Clean(e.Action) + ") needs a passkey confirmation from a person in the console"
@@ -282,8 +290,10 @@ type refusalBody struct {
 	Reason       string          `json:"reason"`
 	ResetsAt     string          `json:"resets_at"`
 	StepUp       struct {
-		Action string `json:"action"`
-		Digest string `json:"digest"`
+		Action     string `json:"action"`
+		Digest     string `json:"digest"`
+		ConfirmURL string `json:"confirm_url"`
+		Status     string `json:"status"`
 	} `json:"step_up"`
 	// Network is present when the failure is on a private network's path.
 	Network struct {
@@ -339,7 +349,7 @@ func refusalOf(resp *http.Response) error {
 	id := resp.Header.Get(RequestIDHeader)
 	switch {
 	case (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) && b.Error == codeStepUpRequired:
-		return &StepUpRequiredError{Action: b.StepUp.Action, Digest: b.StepUp.Digest, RequestID: id}
+		return &StepUpRequiredError{Action: b.StepUp.Action, Digest: b.StepUp.Digest, ConfirmURL: b.StepUp.ConfirmURL, Refused: b.StepUp.Status == "refused", RequestID: id}
 	case resp.StatusCode == http.StatusForbidden && (b.Error == codeRestReadOnly || strings.Contains(b.Message, "read-only on the REST API") && strings.Contains(b.Message, "rest:write")):
 		return &ReadOnlyKeyError{RequestID: id}
 	case resp.StatusCode == http.StatusUnauthorized && b.Error == codeReauthRequired:

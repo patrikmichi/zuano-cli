@@ -5,7 +5,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
+	"strings"
 
 	"github.com/patrikmichi/zuano-cli/internal/client"
 	"github.com/patrikmichi/zuano-cli/internal/config"
@@ -41,6 +43,24 @@ func stepUpPage(action string) string {
 	return "/"
 }
 
+// stepUpLink is the page to confirm on. A confirmation page the gateway named
+// must be on the gateway's own origin; anything else is refused rather than
+// opened, since the person is about to sign in there with a passkey.
+func stepUpLink(gateway, page string) (string, error) {
+	if strings.HasPrefix(page, "/") {
+		return gatewayLink(gateway, page)
+	}
+	base, err := url.Parse(gateway)
+	if err != nil {
+		return "", err
+	}
+	u, err := url.Parse(page)
+	if err != nil || u.Scheme != base.Scheme || u.Host != base.Host || u.User != nil {
+		return "", fmt.Errorf("the gateway named a confirmation page outside %s (%q); it was not opened", gateway, textsafe.Clean(page))
+	}
+	return u.String(), nil
+}
+
 // completeStepUp asks the person to confirm the action with a passkey in the
 // console. The passkey works only in a signed-in browser, so the CLI cannot do
 // it: it names the action, points to the console and, once the person says it
@@ -48,9 +68,14 @@ func stepUpPage(action string) string {
 // it stops with exit status 14.
 func completeStepUp(_ context.Context, ch client.StepUpChallenge, _ *client.Client) error {
 	if !stepUpInteractive() {
+		// Nobody to ask: the link is neither printed nor opened.
 		return &client.StepUpRequiredError{Action: ch.Action, Digest: ch.Digest}
 	}
-	link, err := gatewayLink(ch.Gateway, stepUpPage(ch.Action))
+	page := stepUpPage(ch.Action)
+	if ch.ConfirmURL != "" {
+		page = ch.ConfirmURL
+	}
+	link, err := stepUpLink(ch.Gateway, page)
 	if err != nil {
 		return err
 	}

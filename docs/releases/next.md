@@ -127,3 +127,8 @@ changed their flags or their output.
 - The connector saves a new key to disk before asking the gateway to rotate it,
   asks for nothing when the save fails, and falls back to the pending key when
   the broker turns the old one away, so a lost answer cannot lock it out.
+- A change that needs a passkey confirmation now opens the confirmation page
+  the gateway made for exactly that change (on the gateway's own origin; any
+  other address is refused), then retries once after you press Enter. If you
+  refused it in the console, the command says so and stops. Without a terminal
+  or in an agent session it exits 14 and neither prints nor opens the link.

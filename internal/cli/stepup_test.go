@@ -290,3 +290,102 @@ func TestStepUp_ComplianceExportsDeleteIsConfirmedAndRetried(t *testing.T) {
 		t.Errorf("exit %d (%v) after %d calls", ExitCode(err), err, calls.Load())
 	}
 }
+
+func confirmGateway(t *testing.T, confirmURL func(origin string) string, answer func() (status, body string)) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var calls atomic.Int32
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		status, extra := answer()
+		if status == "ok" {
+			_, _ = io.WriteString(w, "acted")
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = io.WriteString(w, `{"error":"step_up_required","step_up":{"action":"compliance_export_delete","digest":"d","confirm_url":"`+confirmURL(srv.URL)+`"`+extra+`}}`)
+	}))
+	t.Cleanup(srv.Close)
+	withAPIKeyGateway(t, srv)
+	return srv, &calls
+}
+
+func TestStepUp_OpensTheConfirmationPageTheGatewayNamedAndRetriesOnce(t *testing.T) {
+	var confirmed atomic.Bool
+	srv, calls := confirmGateway(t, func(o string) string { return o + "/confirm/cf_1" }, func() (string, string) {
+		if confirmed.Load() {
+			return "ok", ""
+		}
+		return "step", ""
+	})
+	out, opened := stepUpEnv(t, true, personConfirms(func() { confirmed.Store(true) }))
+	resp, err := resolveForStepUp(t, srv).Get("/act")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if len(*opened) != 1 || (*opened)[0] != srv.URL+"/confirm/cf_1" || calls.Load() != 2 {
+		t.Errorf("opened %v, %d calls", *opened, calls.Load())
+	}
+	if !strings.Contains(out.String(), "compliance_export_delete") {
+		t.Errorf("the prompt does not say what is confirmed: %q", out)
+	}
+}
+
+func TestStepUp_ARelativeConfirmationPathStaysOnTheGateway(t *testing.T) {
+	var confirmed atomic.Bool
+	srv, _ := confirmGateway(t, func(string) string { return "/confirm/cf_2" }, func() (string, string) {
+		if confirmed.Load() {
+			return "ok", ""
+		}
+		return "step", ""
+	})
+	_, opened := stepUpEnv(t, true, personConfirms(func() { confirmed.Store(true) }))
+	if _, err := resolveForStepUp(t, srv).Get("/act"); err != nil || len(*opened) != 1 || (*opened)[0] != srv.URL+"/confirm/cf_2" {
+		t.Errorf("opened %v, %v", *opened, err)
+	}
+}
+
+func TestStepUp_RefusesAConfirmationPageOnAnotherOrigin(t *testing.T) {
+	for _, evil := range []string{"https://evil.example/confirm/cf_1", "//evil.example/confirm/cf_1", "http://user:pw@evil.example/x", "/\\evil.example"} {
+		srv, calls := confirmGateway(t, func(string) string { return strings.ReplaceAll(evil, `\`, `\\`) }, func() (string, string) { return "step", "" })
+		out, opened := stepUpEnv(t, true, personConfirms(nil))
+		_, err := resolveForStepUp(t, srv).Get("/act")
+		if err == nil || len(*opened) != 0 || calls.Load() != 1 || strings.Contains(out.String(), "evil.example") && strings.Contains(out.String(), "http") && !strings.Contains(err.Error(), "not opened") {
+			t.Errorf("%s: err %v, opened %v, %d calls, out %q", evil, err, *opened, calls.Load(), out)
+		}
+	}
+}
+
+func TestStepUp_ARefusedConfirmationEndsWithAClearMessageAndNoNewPrompt(t *testing.T) {
+	var confirmed atomic.Bool
+	srv, calls := confirmGateway(t, func(o string) string { return o + "/confirm/cf_1" }, func() (string, string) {
+		if confirmed.Load() {
+			return "step", `,"status":"refused"`
+		}
+		return "step", ""
+	})
+	out, opened := stepUpEnv(t, true, personConfirms(func() { confirmed.Store(true) }))
+	_, err := resolveForStepUp(t, srv).Get("/act")
+	if ExitCode(err) != 14 || !strings.Contains(err.Error(), "refused") || calls.Load() != 2 || len(*opened) != 1 {
+		t.Errorf("exit %d (%v), %d calls, opened %v", ExitCode(err), err, calls.Load(), *opened)
+	}
+	if strings.Count(out.String(), "Press Enter") != 1 {
+		t.Errorf("prompted more than once: %q", out)
+	}
+	// A gateway that answers refused straight away is not prompted for at all.
+	srv2, calls2 := confirmGateway(t, func(o string) string { return o + "/confirm/cf_1" }, func() (string, string) { return "step", `,"status":"refused"` })
+	out, opened = stepUpEnv(t, true, personConfirms(nil))
+	if _, err := resolveForStepUp(t, srv2).Get("/act"); err == nil || len(*opened) != 0 || calls2.Load() != 1 || out.Len() != 0 {
+		t.Errorf("err %v, opened %v, %d calls, out %q", err, *opened, calls2.Load(), out)
+	}
+}
+
+func TestStepUp_NoTerminalOrAgentModeNeverPrintsOrOpensTheLink(t *testing.T) {
+	srv, calls := confirmGateway(t, func(o string) string { return o + "/confirm/cf_1" }, func() (string, string) { return "step", "" })
+	out, opened := stepUpEnv(t, false, nil)
+	_, err := resolveForStepUp(t, srv).Get("/act")
+	if ExitCode(err) != 14 || len(*opened) != 0 || out.Len() != 0 || strings.Contains(err.Error(), "/confirm/") || calls.Load() != 1 {
+		t.Errorf("exit %d (%v), opened %v, out %q, %d calls", ExitCode(err), err, *opened, out, calls.Load())
+	}
+}

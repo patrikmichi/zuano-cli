@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/patrikmichi/zuano-cli/internal/client"
 	"github.com/patrikmichi/zuano-cli/internal/textsafe"
 )
 
@@ -102,8 +104,7 @@ func listCommand(use, short, path, key, empty string, cols []column, extra func(
 			if query != nil {
 				p += query()
 			}
-			var doc map[string]json.RawMessage
-			raw, err := gatewayJSON(cmd.Context(), c, http.MethodGet, p, nil, &doc)
+			raw, rows, err := listAllPages(cmd.Context(), c, p, key)
 			if err != nil {
 				return err
 			}
@@ -112,8 +113,6 @@ func listCommand(use, short, path, key, empty string, cols []column, extra func(
 				printRaw(out, raw)
 				return nil
 			}
-			var rows []map[string]any
-			_ = json.Unmarshal(doc[key], &rows)
 			if len(rows) == 0 {
 				fmt.Fprintln(out, empty)
 				return nil
@@ -127,6 +126,51 @@ func listCommand(use, short, path, key, empty string, cols []column, extra func(
 		query = extra(cmd)
 	}
 	return cmd
+}
+
+// maxListPages bounds how many pages a list command follows.
+const maxListPages = 50
+
+// listAllPages reads a list answer, {items, next_cursor}, and follows the
+// cursor to the end. A gateway that predates that shape named the array after
+// what it lists (legacyKey). raw is the first page, which --json prints.
+func listAllPages(ctx context.Context, c *client.Client, path, legacyKey string) (raw []byte, rows []map[string]any, err error) {
+	seen := map[string]bool{}
+	target := path
+	for page := 0; page < maxListPages; page++ {
+		var doc map[string]json.RawMessage
+		body, err := gatewayJSON(ctx, c, http.MethodGet, target, nil, &doc)
+		if err != nil {
+			return nil, nil, err
+		}
+		if raw == nil {
+			raw = body
+		}
+		var got []map[string]any
+		if items, ok := doc["items"]; ok {
+			_ = json.Unmarshal(items, &got)
+		} else {
+			_ = json.Unmarshal(doc[legacyKey], &got)
+		}
+		rows = append(rows, got...)
+		var next string
+		if n, ok := doc["next_cursor"]; ok {
+			var s *string
+			if json.Unmarshal(n, &s) == nil && s != nil {
+				next = *s
+			}
+		}
+		if next == "" || seen[next] {
+			return raw, rows, nil
+		}
+		seen[next] = true
+		sep := "?"
+		if strings.Contains(path, "?") {
+			sep = "&"
+		}
+		target = path + sep + "cursor=" + url.QueryEscape(next)
+	}
+	return raw, rows, nil
 }
 
 // showCommand builds a command that GETs path/<arg> and prints the object

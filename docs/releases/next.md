@@ -132,3 +132,6 @@ changed their flags or their output.
   other address is refused), then retries once after you press Enter. If you
   refused it in the console, the command says so and stops. Without a terminal
   or in an agent session it exits 14 and neither prints nor opens the link.
+- Compliance, DLP and similar lists follow the gateway's `{items, next_cursor}`
+  answers to the last page, and still read the older shapes. Webhook
+  subscriptions are read in snake_case as well as camelCase.

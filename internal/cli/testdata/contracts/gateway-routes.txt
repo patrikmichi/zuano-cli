@@ -374,6 +374,7 @@ GET /api/cron/workflow-compare
 GET /api/cron/workflow-draft-compact
 GET /api/cron/workflow-listing-stats
 GET /api/cron/workflow-market-badges
+GET /api/cron/workflow-market-metering
 GET /api/cron/workflow-metrics-rollup
 GET /api/cron/workflow-recommend
 GET /api/cron/workflow-verify-due
@@ -504,7 +505,6 @@ GET /api/plugins/{}/requirements
 GET /api/runtime/runs
 GET /api/runtime/runs/{}
 GET /api/scim/v2/{*}
-GET /api/setup/logout
 GET /api/setup/oauth/authorize
 GET /api/setup/oauth/callback
 GET /api/skills/from-session/admin/captures
@@ -1079,6 +1079,7 @@ POST /api/runtime/runs/{}/cancel
 POST /api/runtime/runs/{}/messages
 POST /api/sales/contact
 POST /api/scim/v2/{*}
+POST /api/setup/logout
 POST /api/share/compliance/{}/code
 POST /api/share/compliance/{}/download
 POST /api/skills/from-session/captures
@@ -1261,10 +1262,12 @@ POST /api/v1/triggers
 POST /api/v1/triggers/{}/retry-registration
 POST /api/v1/webhooks/deliveries/{}/redeliver
 POST /api/v1/webhooks/endpoints
+POST /api/v1/webhooks/endpoints/{}/revoke-previous-secret
 POST /api/v1/webhooks/endpoints/{}/rotate-secret
 POST /api/v1/webhooks/endpoints/{}/test
 POST /api/v1/webhooks/events/{}/replay
 POST /api/v1/webhooks/subscriptions
+POST /api/v1/webhooks/subscriptions/{}/revoke-previous-secret
 POST /api/v1/webhooks/subscriptions/{}/rotate-secret
 POST /api/v1/webhooks/subscriptions/{}/test
 POST /api/v1/webhooks/triggers

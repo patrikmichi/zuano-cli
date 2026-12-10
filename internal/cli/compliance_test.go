@@ -544,3 +544,31 @@ func mustJSON(v any) string {
 	raw, _ := json.Marshal(v)
 	return string(raw)
 }
+
+// Lists answer {items, next_cursor}; the commands follow the cursor, and still
+// read the older shape that named the array after what it lists.
+func TestComplianceListsReadItemsAcrossPagesAndTheOlderShape(t *testing.T) {
+	var queries []string
+	complianceGateway(t, routeMap{
+		"GET /api/compliance/exports": func(_ *packServer, w http.ResponseWriter, r *http.Request) {
+			queries = append(queries, r.URL.RawQuery)
+			if r.URL.Query().Get("cursor") == "c2" {
+				_, _ = io.WriteString(w, `{"items":[{"id":"exp_2","pack":"soc2","status":"ready"}],"next_cursor":null}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"items":[{"id":"exp_1","pack":"soc2","status":"ready"}],"next_cursor":"c2"}`)
+		},
+		"GET /api/compliance/schedules": jsonReply(200, `{"schedules":[{"id":"sch_old","pack":"soc2","frequency":"monthly","recipients":[]}]}`),
+		"GET /api/compliance/incidents": jsonReply(403, `{"error":"compliance_not_enabled","message":"Compliance is not enabled for this organisation."}`),
+	})
+	out, err := runCommand(t, ComplianceCmd(), "exports", "list")
+	if err != nil || !strings.Contains(out, "exp_1") || !strings.Contains(out, "exp_2") || len(queries) != 2 {
+		t.Errorf("%v %v\n%s", err, queries, out)
+	}
+	if out, err := runCommand(t, ComplianceCmd(), "schedules", "list"); err != nil || !strings.Contains(out, "sch_old") {
+		t.Errorf("older shape: %v\n%s", err, out)
+	}
+	if _, err := runCommand(t, ComplianceCmd(), "incidents", "list"); err == nil || !strings.Contains(err.Error(), "Compliance is not enabled") {
+		t.Errorf("refusal: %v", err)
+	}
+}

@@ -256,15 +256,7 @@ func dlpPolicyVersionsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var doc struct {
-				Versions []struct {
-					Version   int    `json:"version"`
-					CreatedAt string `json:"createdAt"`
-					CreatedBy string `json:"createdBy"`
-					Source    string `json:"source"`
-					Active    bool   `json:"active"`
-				} `json:"versions"`
-			}
+			doc := listPage[dlpVersion]{legacyItems: "versions"}
 			raw, err := gatewayJSON(cmd.Context(), c, http.MethodGet, "/api/admin/dlp/policy/versions", nil, &doc)
 			if err != nil {
 				return err
@@ -276,7 +268,7 @@ func dlpPolicyVersionsCmd() *cobra.Command {
 			}
 			tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 			fmt.Fprintln(tw, "VERSION\tAT\tBY\tSOURCE\tACTIVE")
-			for _, v := range doc.Versions {
+			for _, v := range doc.Items {
 				active := ""
 				if v.Active {
 					active = "yes"
@@ -409,18 +401,7 @@ func dlpFindingsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var doc struct {
-				Findings []struct {
-					ID       string         `json:"id"`
-					TS       string         `json:"ts"`
-					Service  string         `json:"service"`
-					Tool     string         `json:"tool"`
-					Outcome  string         `json:"outcome"`
-					Enforced bool           `json:"enforced"`
-					Classes  map[string]int `json:"classes"`
-				} `json:"findings"`
-				NextCursor string `json:"nextCursor"`
-			}
+			doc := listPage[dlpFinding]{legacyItems: "findings"}
 			raw, err := gatewayJSON(cmd.Context(), c, http.MethodGet, "/api/admin/dlp/findings?"+q.Encode(), nil, &doc)
 			if err != nil {
 				return err
@@ -430,13 +411,13 @@ func dlpFindingsCmd() *cobra.Command {
 				printRaw(out, raw)
 				return nil
 			}
-			if len(doc.Findings) == 0 {
+			if len(doc.Items) == 0 {
 				fmt.Fprintln(out, "No findings.")
 				return nil
 			}
 			tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 			fmt.Fprintln(tw, "ID\tAT\tCLASSES\tTOOL\tOUTCOME")
-			for _, x := range doc.Findings {
+			for _, x := range doc.Items {
 				outcome := textsafe.Clean(x.Outcome)
 				if !x.Enforced {
 					outcome += " (monitor)"
@@ -464,6 +445,24 @@ func dlpFindingsCmd() *cobra.Command {
 	fl.StringVar(&service, "service", "", "Only this service")
 	fl.StringVar(&cursor, "cursor", "", "Continue after this cursor")
 	return cmd
+}
+
+type dlpVersion struct {
+	Version   int    `json:"version"`
+	CreatedAt string `json:"createdAt"`
+	CreatedBy string `json:"createdBy"`
+	Source    string `json:"source"`
+	Active    bool   `json:"active"`
+}
+
+type dlpFinding struct {
+	ID       string         `json:"id"`
+	TS       string         `json:"ts"`
+	Service  string         `json:"service"`
+	Tool     string         `json:"tool"`
+	Outcome  string         `json:"outcome"`
+	Enforced bool           `json:"enforced"`
+	Classes  map[string]int `json:"classes"`
 }
 
 func dlpStatsCmd() *cobra.Command {

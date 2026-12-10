@@ -199,3 +199,42 @@ func unsupportedYet(err error, what string) error {
 	}
 	return err
 }
+
+// listPage is a gateway list answer: {items, next_cursor}. A gateway that
+// predates that shape named the array after what it lists (legacyItems) and
+// spelled the cursor nextCursor; both are still read.
+type listPage[T any] struct {
+	legacyItems string
+	Items       []T
+	NextCursor  string
+}
+
+func (p *listPage[T]) UnmarshalJSON(b []byte) error {
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(b, &doc); err != nil {
+		return err
+	}
+	for _, key := range []string{"items", p.legacyItems} {
+		raw, ok := doc[key]
+		if !ok || key == "" {
+			continue
+		}
+		if err := json.Unmarshal(raw, &p.Items); err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+		break
+	}
+	for _, key := range []string{"next_cursor", "nextCursor"} {
+		if raw, ok := doc[key]; ok {
+			var s *string
+			if err := json.Unmarshal(raw, &s); err != nil {
+				return fmt.Errorf("%s: %w", key, err)
+			}
+			if s != nil {
+				p.NextCursor = *s
+			}
+			break
+		}
+	}
+	return nil
+}

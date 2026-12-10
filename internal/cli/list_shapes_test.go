@@ -144,3 +144,15 @@ func TestWebhooksList_JSONWritesAnEmptyCollectionAsAnArray(t *testing.T) {
 		t.Errorf("got %v\n%s\nwant %s", err, out, want)
 	}
 }
+
+// A gateway that predates snake_case subscriptions sent eventTypes.
+func TestWebhooksList_StillReadsCamelCaseSubscriptions(t *testing.T) {
+	approvalsGateway(t, handlers{
+		"GET /api/v1/webhooks/endpoints":     reply(200, `{"items":[],"next_cursor":null}`),
+		"GET /api/v1/webhooks/triggers":      reply(200, `{"items":[],"next_cursor":null}`),
+		"GET /api/v1/webhooks/subscriptions": reply(200, `{"items":[{"id":"whs_old","status":"active","url":"https://example.com/h","eventTypes":["run.finished"]}],"next_cursor":null}`),
+	})
+	if out, err := runCommand(t, WebhooksCmd(), "list"); err != nil || !strings.Contains(out, "run.finished") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}

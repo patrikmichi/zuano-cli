@@ -310,3 +310,16 @@ func TestConnectorsProfile(t *testing.T) {
 		t.Errorf("agent: %v", err)
 	}
 }
+
+func TestDLPListsReadTheItemsShape(t *testing.T) {
+	packGateway(t, routeMap{
+		"GET /api/admin/dlp/policy/versions": jsonReply(200, `{"items":[{"version":5,"docHash":"h","source":"api","sourceRef":null,"createdBy":"ann@example.com","createdAt":"2026-10-15","active":true}],"next_cursor":null}`),
+		"GET /api/admin/dlp/findings":        jsonReply(200, `{"items":[{"id":"fnd_9","ts":"2026-10-15T10:00:00Z","service":"gmail","tool":"send_email","classes":{"pii.financial.iban":1},"outcome":"blocked","enforced":true}],"next_cursor":"c3"}`),
+	})
+	if out, err := runCommand(t, DLPCmd(), "policy", "versions"); err != nil || !strings.Contains(out, "ann@example.com") || !strings.Contains(out, "yes") {
+		t.Errorf("versions: %q %v", out, err)
+	}
+	if out, err := runCommand(t, DLPCmd(), "findings"); err != nil || !strings.Contains(out, "fnd_9") || !strings.Contains(out, "--cursor c3") {
+		t.Errorf("findings: %q %v", out, err)
+	}
+}

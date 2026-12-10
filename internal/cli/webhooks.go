@@ -386,7 +386,10 @@ gateway validates them. Use - to read the definition from standard input.`,
 				return err
 			}
 			var res struct {
-				Trigger webhookRow `json:"trigger"`
+				Trigger struct {
+					ID      string `json:"id"`
+					Enabled *bool  `json:"enabled"`
+				} `json:"trigger"`
 			}
 			resp, err := gatewayWrite(cmd, c, f.jsonOut, http.MethodPost, webhooksAPI+"/triggers", body, &res)
 			if err != nil {
@@ -396,7 +399,7 @@ gateway validates them. Use - to read the definition from standard input.`,
 				printRaw(cmd.OutOrStdout(), resp)
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Trigger: %s  %s\n", textsafe.Clean(res.Trigger.ID), orDash(textsafe.Clean(res.Trigger.state())))
+			fmt.Fprintf(cmd.OutOrStdout(), "Trigger: %s  %s\n", textsafe.Clean(res.Trigger.ID), orDash(textsafe.Clean(webhookRow{Enabled: res.Trigger.Enabled}.state())))
 			return nil
 		},
 	}

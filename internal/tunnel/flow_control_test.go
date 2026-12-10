@@ -11,11 +11,11 @@ import (
 func TestRouteNeverBlocksOnAStreamThatIsNotReading(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	slow := &exchange{id: 1, in: make(chan Frame, 2), ctx: ctx, cancel: cancel, win: newWindow(0)}
+	slow := &exchange{id: 1, in: make(chan Frame, streamQueue), ctx: ctx, cancel: cancel, win: newWindow(0)}
 	s := &session{streams: map[uint32]*exchange{1: slow}}
 	done := make(chan struct{})
 	go func() {
-		for i := 0; i < 10; i++ {
+		for i := 0; i < 3*streamQueue; i++ {
 			s.route(Frame{Type: FrameData, StreamID: 1, Payload: []byte("x")})
 		}
 		close(done)

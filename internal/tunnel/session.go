@@ -395,7 +395,7 @@ func (s *session) open(f Frame) {
 		return
 	}
 	ctx, cancel := context.WithCancel(s.exCtx)
-	ex := &exchange{a: a, s: s, id: f.StreamID, in: make(chan Frame, 64), ctx: ctx, cancel: cancel, win: newWindow(initialWindow), started: a.now()}
+	ex := &exchange{a: a, s: s, id: f.StreamID, in: make(chan Frame, streamQueue), ctx: ctx, cancel: cancel, win: newWindow(initialWindow), started: a.now()}
 	s.mu.Lock()
 	if _, dup := s.streams[f.StreamID]; dup {
 		s.mu.Unlock()
@@ -408,6 +408,13 @@ func (s *session) open(f Frame) {
 	a.inflight.Add(1)
 	go ex.run(f)
 }
+
+// streamQueue holds the frames of a stream that its exchange has not read yet.
+// A request body may be as large as httpBodyLimit and arrives before the
+// exchange starts reading it, so the queue must hold a whole body cut into
+// chunks of 8 KiB or more; a peer that sends more, or smaller, frames than
+// that before the exchange reads any is overrunning it.
+const streamQueue = 1024
 
 func errorFrame(stream uint32, e *ExecError) Frame {
 	raw, _ := json.Marshal(errorPayload{Code: e.Code, Retryable: e.Retryable, Dispatched: e.Dispatched, Message: e.Msg})

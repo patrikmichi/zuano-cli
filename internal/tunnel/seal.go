@@ -35,7 +35,10 @@ var (
 	ErrDecrypt   = errors.New("decrypt_failed")
 	ErrSignature = errors.New("signature_invalid")
 	ErrReplay    = errors.New("replay")
-	ErrExpired   = errors.New("expired")
+	// ErrOverloaded means the replay memory is full of requests that are still
+	// fresh; the request is refused rather than an entry forgotten.
+	ErrOverloaded = errors.New("the replay memory is full")
+	ErrExpired    = errors.New("expired")
 )
 
 var (
@@ -493,6 +496,9 @@ func (r *ResponseSealer) End(t ResponseTrailer) ([]byte, error) {
 // the clock the broker reported is only as exact as one round trip.
 const restartSkew = 5 * time.Second
 
+// maxRemembered bounds the replay memory (two entries per request).
+const maxRemembered = 1 << 20
+
 // maxClockSkew is the most the agent lets the broker move its clock. The broker
 // is not trusted, so a clock it reports beyond this is refused, and with the
 // agent's own clock as the reference an old request cannot be made to look new.
@@ -535,7 +541,10 @@ type Guard struct {
 	offset  time.Duration
 	started time.Time
 	seen    map[string]time.Time
-	// maxIssued is the newest issue time accepted by this process.
+	// maxIssued is the newest issue time accepted by this process. Requests
+	// reorder freely inside the freshness window, so it only refuses what is a
+	// whole window older: the memory of such a request may have been dropped
+	// while the clock jumped, and a clock put back would make it fresh again.
 	maxIssued time.Time
 	// floor is the persisted mark of earlier processes: nothing issued at or
 	// before it is accepted. ceiling is the mark in the file now.
@@ -673,13 +682,18 @@ func (g *Guard) Check(h RequestHeader, now time.Time) error {
 	if !g.floor.IsZero() && !issued.After(g.floor) {
 		return fmt.Errorf("%w: issued before this agent last stopped", ErrExpired)
 	}
-	if issued.Before(g.maxIssued.Add(-restartSkew)) {
-		return fmt.Errorf("%w: older than a request this agent already accepted", ErrExpired)
+	if issued.Before(g.maxIssued.Add(-g.Window)) {
+		return fmt.Errorf("%w: more than a window older than a request this agent already accepted", ErrExpired)
 	}
 	if len(h.Nonce) != 16 {
 		return fmt.Errorf("%w: nonce", ErrDecrypt)
 	}
-	memory := max(g.Memory, g.Window+maxClockSkew+restartSkew)
+	// A request stays acceptable for 2*Window on the clock it is judged by,
+	// which itself may move by up to maxClockSkew either way; the memory must
+	// outlast that, or a request could be accepted again after it was
+	// forgotten. Requests may arrive in any order inside the window: it is the
+	// nonce and the request id that make each one run once.
+	memory := max(g.Memory, 2*g.Window+2*maxClockSkew+restartSkew)
 	for k, t := range g.seen {
 		if now.Sub(t) > memory {
 			delete(g.seen, k)
@@ -691,6 +705,10 @@ func (g *Guard) Check(h RequestHeader, now time.Time) error {
 	}
 	if _, dup := g.seen[rk]; dup {
 		return ErrReplay
+	}
+	if len(g.seen) >= maxRemembered {
+		// Forgetting an entry early would reopen replay; refusing is safe.
+		return ErrOverloaded
 	}
 	g.seen[nk], g.seen[rk] = now, now
 	if issued.After(g.maxIssued) {

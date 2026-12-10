@@ -222,3 +222,39 @@ func TestAnAgentStateFileNameFollowsTheAgentID(t *testing.T) {
 		t.Error("two agents share a state file")
 	}
 }
+
+func TestRequestsMayArriveOutOfOrderInsideTheWindow(t *testing.T) {
+	g := NewGuard("org_1", "net_1")
+	t0 := time.Now()
+	newer, older := issued(t0), issued(t0.Add(-30*time.Second))
+	if err := g.Check(newer, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Check(older, t0); err != nil {
+		t.Errorf("a valid request 30 s older than another was refused: %v", err)
+	}
+	if err := g.Check(older, t0); !errors.Is(err, ErrReplay) {
+		t.Errorf("the same request again: %v", err)
+	}
+}
+
+func TestReplayMemoryRefusesInsteadOfForgetting(t *testing.T) {
+	g := NewGuard("org_1", "net_1")
+	t0 := time.Now()
+	first := issued(t0)
+	if err := g.Check(first, t0); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; len(g.seen) < maxRemembered; i++ {
+		g.seen["x:"+strconv.Itoa(i)] = t0
+	}
+	if err := g.Check(issued(t0), t0); !errors.Is(err, ErrOverloaded) {
+		t.Errorf("a full memory: %v", err)
+	}
+	if err := g.Check(first, t0); !errors.Is(err, ErrReplay) {
+		t.Errorf("a remembered request after the memory filled: %v", err)
+	}
+	if e := cryptoError(ErrOverloaded); e.Code != "agent_busy" || !e.Retryable {
+		t.Errorf("%+v", e)
+	}
+}

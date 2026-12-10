@@ -154,6 +154,8 @@ func cryptoError(err error) *ExecError {
 		return &ExecError{Code: "replay"}
 	case errors.Is(err, ErrExpired):
 		return &ExecError{Code: "expired"}
+	case errors.Is(err, ErrOverloaded):
+		return &ExecError{Code: "agent_busy", Retryable: true}
 	default:
 		return &ExecError{Code: "decrypt_failed", Msg: err.Error()}
 	}
@@ -172,7 +174,7 @@ func (ex *exchange) run(open Frame) {
 	defer ex.finish()
 	e := ex.handle(open)
 	if ex.overran.Load() {
-		e = &ExecError{Code: "stream_overrun", Msg: "frames arrived faster than the stream read them"}
+		e = overrunError(e)
 	}
 	outcome := "ok"
 	if e != nil {
@@ -180,6 +182,14 @@ func (ex *exchange) run(open Frame) {
 		outcome = outcomeOf(e)
 	}
 	ex.report(e, outcome)
+}
+
+// overrunError replaces whatever the cancelled exchange reported. Whether the
+// request reached the upstream is what that report knew: a caller that is told
+// "not dispatched" may repeat a write, so a request that finished, or whose
+// state is not known, counts as dispatched.
+func overrunError(handled *ExecError) *ExecError {
+	return &ExecError{Code: "stream_overrun", Msg: "frames arrived faster than the stream read them", Dispatched: handled == nil || handled.Dispatched}
 }
 
 func outcomeOf(e *ExecError) string {

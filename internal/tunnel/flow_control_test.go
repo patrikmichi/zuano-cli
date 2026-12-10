@@ -43,3 +43,18 @@ func TestWindowCreditIsBounded(t *testing.T) {
 		t.Errorf("window = %d, want at most %d", w.n, maxWindow)
 	}
 }
+
+func TestStreamOverrunReportsWhetherTheRequestWasDispatched(t *testing.T) {
+	for name, tc := range map[string]struct {
+		handled *ExecError
+		want    bool
+	}{
+		"it had already run":     {nil, true},
+		"it reached the target":  {&ExecError{Code: "upstream_reset", Dispatched: true}, true},
+		"it never left the host": {&ExecError{Code: "agent_shutdown"}, false},
+	} {
+		if got := overrunError(tc.handled); got.Dispatched != tc.want || got.Code != "stream_overrun" {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}

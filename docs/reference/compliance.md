@@ -17,17 +17,17 @@ legal advice and does not certify compliance.
 | `zuano compliance exports show <id>` | `GET /api/compliance/exports/{id}` |
 | `zuano compliance exports delete <id> [--yes]` | `DELETE /api/compliance/exports/{id}` |
 | `zuano compliance schedules list` | `GET /api/compliance/schedules` |
-| `zuano compliance schedules create --pack P [--frequency weekly\|monthly\|quarterly] [--range-days N] [--to EMAIL]` | `POST /api/compliance/schedules` |
+| `zuano compliance schedules create --pack P --to EMAIL [--frequency monthly\|quarterly\|yearly]` | `POST /api/compliance/schedules` |
 | `zuano compliance schedules delete <id> [--yes]` | `DELETE /api/compliance/schedules/{id}` |
-| `zuano compliance share <export> --to EMAIL [--expires 14d]` | `POST /api/compliance/exports/{id}/shares` |
+| `zuano compliance share <export> --to EMAIL [--expires 14d]` (1d to 30d) | `POST /api/compliance/exports/{id}/shares` |
 | `zuano compliance verify <volume.zip>... [--keys F]` | none for a keys file; otherwise `GET /.well-known/zuano-evidence-keys` |
 | `zuano compliance incidents list` | `GET /api/compliance/incidents` |
 | `zuano compliance incidents show <id>` | `GET /api/compliance/incidents/{id}` |
 | `zuano compliance incidents create --title T [--severity low\|medium\|high\|critical] [--detected-at RFC3339] [--description TEXT\|-]` | `POST /api/compliance/incidents` |
 | `zuano compliance dsr list` | `GET /api/compliance/dsr` |
-| `zuano compliance dsr create --kind access\|erasure\|rectification\|portability --subject EMAIL` | `POST /api/compliance/dsr` |
-| `zuano compliance dsr execute <id> [--yes]` | `POST /api/compliance/dsr/{id}/execute` |
-| `zuano compliance access-review start [--scope all\|admins\|agents\|group:ID] [--due-days N]` | `POST /api/compliance/access-reviews` |
+| `zuano compliance dsr create --kind access\|erasure\|rectification\|restriction\|portability\|objection --subject EMAIL` | `POST /api/compliance/dsr` |
+| `zuano compliance dsr execute <id> --action verify\|erase\|sync\|extend\|complete\|reject [--outcome T] [--reason T] [--yes]` | `POST /api/compliance/dsr/{id}/execute` |
+| `zuano compliance access-review start [--scope all\|admins\|agents\|group:ID] [--due-days N] [--title T]` | `POST /api/compliance/access-reviews` |
 | `zuano compliance access-review status <id>` | `GET /api/compliance/access-reviews/{id}` |
 | `zuano compliance access-review apply <id> [--yes]` | `POST /api/compliance/access-reviews/{id}/apply` |
 
@@ -93,6 +93,6 @@ route, the stricter way: `{"keys": [...]}` or `{"evidence": [...], "audit":
 
 Everything that changes something (export, schedules, share, delete, incident,
 request, access review) is refused while `ZUANO_AGENT` is set (exit 10); the
-read commands and `verify` are not. `dsr execute` (export or erase a person's
+read commands and `verify` are not. `dsr execute --action erase` (erase a person's
 data) and `access-review apply` (remove the access the reviewers revoked) ask
 first and need a passkey confirmation.

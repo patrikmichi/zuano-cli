@@ -99,3 +99,23 @@ changed their flags or their output.
   `GET /api/v1/tools/search`, and fall back to the `search_tools` tool on a
   gateway without it; a search that asks `--with recipes,skills` still uses the
   tool.
+
+- Downloads are signed or refused. Once a gateway's signing keys are pinned (the
+  first `zuano login` pins them), `skill install` and `agent install` refuse a
+  download without a signature, supporting files included. `--allow-unsigned`
+  accepts one. Nothing changes for a gateway that never published keys.
+- The connector reads every MCP request once, strictly: a body with a repeated
+  or case-variant key (`name` and `NAME`) is refused, and what is forwarded is
+  what was checked. `zuano mcp wrap` does the same for the messages it relays.
+- The connector no longer passes `X-HTTP-Method-Override`, `X-Original-URL`,
+  `X-Forwarded-*` and similar headers from the gateway, and refuses `_method=`
+  queries unless the target sets `allow_method_override`. It warns at start about
+  credentials sent over plain `http://` and about an MCP target with no
+  `mcp.tools`.
+- `zuano mcp wrap` with `new_tools: auto_read_only` pins a new tool only when
+  you classified it read under `tools.classify`; a `get_` name is not enough.
+- The connector refuses a broker clock more than 30 s from its own and keeps a
+  replay mark across restarts. Update manifests carry a channel and an expiry,
+  both checked; a build without an update key says it cannot update itself.
+- Helm chart: a NetworkPolicy closes the health and metrics port, the enrollment
+  token is a mounted file, and `image.digest` pins the image.

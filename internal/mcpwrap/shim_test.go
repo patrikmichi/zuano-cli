@@ -799,8 +799,10 @@ func TestShimRefusesARequestThatCanBeReadTwoWays(t *testing.T) {
 	if len(resp.Error) != 0 {
 		t.Errorf("a clean request: %s", resp.Error)
 	}
-	h.agentW.Close()
-	<-h.done
+	_ = h.agentW.Close()
+	if err := <-h.done; err != nil {
+		t.Logf("shim ended: %v", err)
+	}
 	received, _ := st.snapshot()
 	for _, m := range received {
 		if m == "tools/call" && governed.Load() != 1 {

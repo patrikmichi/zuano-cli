@@ -56,11 +56,7 @@ func newFakeApp(t *testing.T) *fakeApp {
 			_, _ = w.Write([]byte(`{"error":"token_used","message":"this token was already used"}`))
 			return
 		}
-		proof := req.Proof
-		req.Proof = nil
-		raw, _ := json.Marshal(req)
-		sum := sha256.Sum256([]byte(req.Token))
-		if !ed25519.Verify(ed25519.PublicKey(req.SignPub), digestOf("ctun.v1 enroll", raw, sum[:]), proof) {
+		if !gatewayAcceptsEnrollment(rawBody) {
 			w.WriteHeader(400)
 			_, _ = w.Write([]byte(`{"error":"proof_invalid"}`))
 			return
@@ -355,4 +351,35 @@ func TestMintJWTShape(t *testing.T) {
 	if tok == tok2 {
 		t.Error("two tokens are identical: the jti must differ")
 	}
+}
+
+// gatewayAcceptsEnrollment applies what the gateway's enroll route checks
+// (lib/networks/enroll.ts): the schema's sizes and the proof, taken from the
+// bytes as sent, where proof is the last member.
+func gatewayAcceptsEnrollment(raw []byte) bool {
+	var req struct {
+		Token   string `json:"token"`
+		SignPub string `json:"sign_pub"`
+		EncPub  string `json:"enc_pub"`
+		Name    string `json:"name"`
+		Proof   string `json:"proof"`
+		Proto   []int  `json:"proto"`
+	}
+	if json.Unmarshal(raw, &req) != nil {
+		return false
+	}
+	sign, e1 := base64.StdEncoding.DecodeString(req.SignPub)
+	enc, e2 := base64.StdEncoding.DecodeString(req.EncPub)
+	proof, e3 := base64.StdEncoding.DecodeString(req.Proof)
+	if e1 != nil || e2 != nil || e3 != nil || len(sign) != 32 || len(enc) != 32 || req.Name == "" || len(req.Proof) == 0 || !strings.HasPrefix(req.Token, "nxt_") {
+		return false
+	}
+	tail, _ := json.Marshal(req.Proof)
+	tailText := `,"proof":` + string(tail) + `}`
+	if !strings.HasSuffix(string(raw), tailText) {
+		return false
+	}
+	signed := append([]byte(strings.TrimSuffix(string(raw), tailText)), '}')
+	sum := sha256.Sum256([]byte(req.Token))
+	return ed25519.Verify(ed25519.PublicKey(sign), digestOf("ctun.v1 enroll", signed, sum[:]), proof)
 }

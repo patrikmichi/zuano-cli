@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -195,6 +196,11 @@ func TestFastReadResultIsScreenedHereAndAuditedInABatch(t *testing.T) {
 	if len(entries) != 6 || batches[0]["upstream"] != "ups_1" || batches[0]["sessionRef"] == "" {
 		t.Fatalf("entries = %d, batch = %v", len(entries), batches[0])
 	}
+	for i, e := range entries {
+		if bad := violatesAuditEntry(e.(map[string]any)); bad != "" {
+			t.Errorf("entry %d is not an audit entry the gateway accepts: %s", i, bad)
+		}
+	}
 	first := entries[0].(map[string]any)
 	if first["event"] != "call" || first["tool"] != "read" || first["argumentsDigest"] == "" || first["snapshot"] != "snap-1" {
 		t.Errorf("first entry = %v", first)
@@ -305,3 +311,39 @@ func BenchmarkFraming(b *testing.B) {
 type discard struct{}
 
 func (discard) Write(p []byte) (int, error) { return len(p), nil }
+
+// violatesAuditEntry checks an entry against the gateway's auditEntry schema
+// (lib/mcp-firewall/local.ts): the keys it names, and their types.
+func violatesAuditEntry(e map[string]any) string {
+	kinds := map[string]string{"event": "string", "callId": "string", "tool": "string", "at": "string", "risk": "string", "decision": "string",
+		"argumentsDigest": "string", "snapshot": "string", "findings": "array", "severity": "string", "digest": "string", "error": "bool"}
+	for _, key := range []string{"event", "callId", "tool", "at"} {
+		if _, ok := e[key]; !ok {
+			return key + " is missing"
+		}
+	}
+	for key, v := range e {
+		want, known := kinds[key]
+		if !known {
+			continue
+		}
+		var ok bool
+		switch want {
+		case "string":
+			_, ok = v.(string)
+		case "bool":
+			_, ok = v.(bool)
+		case "array":
+			var a []any
+			a, ok = v.([]any)
+			ok = ok && len(a) <= 50
+		}
+		if !ok {
+			return fmt.Sprintf("%s is %T, want %s", key, v, want)
+		}
+	}
+	if e["event"] != "call" && e["event"] != "result" {
+		return "event is neither call nor result"
+	}
+	return ""
+}

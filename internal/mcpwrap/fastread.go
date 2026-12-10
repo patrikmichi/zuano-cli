@@ -14,7 +14,9 @@ const (
 	auditBatchSize  = 50
 	auditBatchEvery = 10 * time.Second
 	auditQueueLimit = 5000
-	fastPrefix      = "fast-"
+	// maxAuditFindings is how many findings one audit entry may carry.
+	maxAuditFindings = 50
+	fastPrefix       = "fast-"
 )
 
 // policySnapshot is the gateway's signed statement of which tools of an
@@ -95,6 +97,18 @@ func (g *OnlineGovernor) fastRead(ctx context.Context, tool string, pin sessionP
 	return Decision{}, false
 }
 
+// auditedFindings is the findings list as the gateway's audit entry accepts it:
+// an array of at most 50.
+func auditedFindings(findings []Finding) []Finding {
+	if len(findings) > maxAuditFindings {
+		findings = findings[:maxAuditFindings]
+	}
+	if findings == nil {
+		return []Finding{}
+	}
+	return findings
+}
+
 // fastResult screens a result locally; the findings are audited with the call.
 func (g *OnlineGovernor) fastResult(d Decision, tool string, result json.RawMessage, isErr bool) ResultDecision {
 	var findings []Finding
@@ -102,7 +116,7 @@ func (g *OnlineGovernor) fastResult(d Decision, tool string, result json.RawMess
 		findings = append(findings, ScreenText(t)...)
 	}
 	worst := MaxSeverity(findings)
-	g.record(map[string]any{"event": "result", "callId": d.CallID, "tool": tool, "error": isErr, "findings": len(findings), "severity": worst, "digest": digestOf(result)})
+	g.record(map[string]any{"event": "result", "callId": d.CallID, "tool": tool, "error": isErr, "findings": auditedFindings(findings), "severity": worst, "digest": digestOf(result)})
 	if worst == SevCritical {
 		return ResultDecision{Kind: "withhold", Message: "it contains instructions aimed at the model (" + findings[0].Rule + ")"}
 	}

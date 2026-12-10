@@ -57,3 +57,6 @@ changed their flags or their output.
   - `show`, `list`, `versions` and `disable` read and use the gateway's own
     fields. `list --cursor` pages.
   - `export` says the gateway does not support it yet.
+- **MCP firewall audit** of locally screened results now lists the findings
+  (at most 50 per entry). It sent a count, which the gateway refused, so those
+  audit batches were never recorded.

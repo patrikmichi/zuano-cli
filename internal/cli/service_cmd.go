@@ -31,17 +31,21 @@ type DiscoveryTool struct {
 
 // DiscoveryService mirrors one service entry returned by GET /api/integrations.
 type DiscoveryService struct {
-	ID          string          `json:"id"`
-	Name        string          `json:"name"`
-	AuthType    string          `json:"authType,omitempty"`
-	Description string          `json:"description,omitempty"`
-	Category    string          `json:"category,omitempty"`
-	Summary     string          `json:"summary,omitempty"`
-	DocsURL     string          `json:"docsUrl,omitempty"`
-	Tags        []string        `json:"tags,omitempty"`
-	Accessible  bool            `json:"accessible"`
-	ToolCount   int             `json:"toolCount"`
-	Tools       []DiscoveryTool `json:"tools"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	AuthType    string   `json:"authType,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Category    string   `json:"category,omitempty"`
+	Summary     string   `json:"summary,omitempty"`
+	DocsURL     string   `json:"docsUrl,omitempty"`
+	Tags        []string `json:"tags,omitempty"`
+	Accessible  bool     `json:"accessible"`
+	ToolCount   int      `json:"toolCount"`
+	// RequiredFields and OptionalFields name the credential fields a
+	// connection fills, never their values.
+	RequiredFields []string        `json:"requiredFields,omitempty"`
+	OptionalFields []string        `json:"optionalFields,omitempty"`
+	Tools          []DiscoveryTool `json:"tools"`
 }
 
 // IntegrationsResponse is the JSON shape returned by GET /api/integrations.
@@ -51,10 +55,15 @@ type IntegrationsResponse struct {
 	ServiceCount int                `json:"serviceCount"`
 	ToolCount    int                `json:"toolCount"`
 	Services     []DiscoveryService `json:"services"`
-	// Next is set when the gateway stopped the list at its budget: services
-	// exist beyond it, reachable by name or by search.
+	// Service is the one object `?service=` answers with.
+	Service *DiscoveryService `json:"service,omitempty"`
+	// Next is the cursor of the following page. fetchIntegrationsAt follows it;
+	// it is left set only when the page limit stopped the list.
 	Next string `json:"next,omitempty"`
 }
+
+// maxIntegrationPages bounds how many pages one list follows.
+const maxIntegrationPages = 20
 
 // fetchIntegrations calls the always-on GET /api/integrations discovery endpoint and returns the full service+tool catalog (with descriptions and input schemas) for the calling principal. At thousands of services that is large: a caller that needs the services only asks fetchServiceList, one that needs one service's tools fetchService.
 func fetchIntegrations(c *client.Client, parents ...context.Context) (*IntegrationsResponse, error) {
@@ -84,11 +93,37 @@ func (e *integrationsStatusError) Error() string {
 	return fmt.Sprintf("integrations request failed (%d)", e.status)
 }
 
-func fetchIntegrationsAt(c *client.Client, query string, parents ...context.Context) (_ *IntegrationsResponse, err error) {
+// fetchIntegrationsAt reads GET /api/integrations with the query and follows
+// `next` to the end of the list (up to maxIntegrationPages pages), whether the
+// gateway paged because it was asked to or because the list is long.
+func fetchIntegrationsAt(c *client.Client, query string, parents ...context.Context) (*IntegrationsResponse, error) {
 	parent := context.Background()
 	if len(parents) > 0 && parents[0] != nil {
 		parent = parents[0]
 	}
+	out, err := fetchIntegrationsPage(c, parent, query)
+	if err != nil || out == nil {
+		return out, err
+	}
+	for pages := 1; out.Next != "" && pages < maxIntegrationPages; pages++ {
+		sep := "?"
+		if query != "" {
+			sep = "&"
+		}
+		more, err := fetchIntegrationsPage(c, parent, query+sep+"limit=100&cursor="+url.QueryEscape(out.Next))
+		if err != nil {
+			return nil, err
+		}
+		if more == nil || more.Next == out.Next {
+			break
+		}
+		out.Services = append(out.Services, more.Services...)
+		out.Next = more.Next
+	}
+	return out, nil
+}
+
+func fetchIntegrationsPage(c *client.Client, parent context.Context, query string) (_ *IntegrationsResponse, err error) {
 	ctx, cancel, err := requestContext(parent, controlRequest)
 	if err != nil {
 		return nil, err
@@ -116,6 +151,10 @@ func fetchIntegrationsAt(c *client.Client, query string, parents ...context.Cont
 	}
 	if !out.OK {
 		return nil, fmt.Errorf("integrations request failed: %s", out.Error)
+	}
+	if out.Service != nil {
+		out.Services = append(out.Services, *out.Service)
+		out.Service = nil
 	}
 	return &out, nil
 }
@@ -510,11 +549,36 @@ func BuildServiceCommand(root *cobra.Command, gatewayURL, service string) error 
 }
 
 // BuildServiceCommandAmong is for a command line whose service word cannot be
-// told apart from a flag's value: it asks for the whole list and registers
-// only the services named by one of the words.
+// told apart from a flag's value: it lists the services without their tools and
+// fetches, one by one, only those a word names.
 func BuildServiceCommandAmong(root *cobra.Command, gatewayURL string, words []string) error {
 	return buildServiceCommands(root, gatewayURL, words, func(c *client.Client) (*IntegrationsResponse, error) {
-		return fetchIntegrations(c, root.Context())
+		list, err := fetchServiceList(c, root.Context())
+		if err != nil || list == nil {
+			return list, err
+		}
+		named := map[string]bool{}
+		for _, w := range words {
+			named[w] = true
+		}
+		out := &IntegrationsResponse{OK: true}
+		for _, svc := range list.Services {
+			if !named[svc.ID] {
+				continue
+			}
+			if len(svc.Tools) > 0 || svc.ToolCount == 0 {
+				out.Services = append(out.Services, svc)
+				continue
+			}
+			one, err := fetchService(c, svc.ID, root.Context())
+			if err != nil {
+				return nil, err
+			}
+			if one != nil {
+				out.Services = append(out.Services, one.Services...)
+			}
+		}
+		return out, nil
 	})
 }
 

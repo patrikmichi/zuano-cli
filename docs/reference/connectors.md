@@ -13,7 +13,7 @@ talk to the gateway's service catalog and to the account-linking endpoints.
 | `--status` | Adds a STATUS column (one probe per listed connector) |
 | `--json` | Raw rows for scripts |
 | `zuano connect <slug>` | Links your account for one connector |
-| `zuano search <words> [--connectors a,b] [--limit N] [--catalog] [--market cc] [--with recipes,skills]` | Tools ranked by the gateway's own tool search, as `<service>.<tool>` with their risk. It finds tools without listing every service's tools. `--catalog` adds apps you have not connected |
+| `zuano search <words> [--connectors a,b] [--limit N] [--catalog] [--market cc] [--with recipes,skills]` | Tools ranked by the gateway's own tool search, as `<service>.<tool>` with their risk. It finds tools without listing every service's tools, through `GET /api/v1/tools/search` (the `search_tools` MCP tool on a gateway without the route, and whenever `--with` asks for recipes or skills). `--catalog` adds apps you have not connected |
 | `zuano services` | Tool counts per service, followed by `connected`, `not connected` or `not connected (admin)` for services that take credentials. `--no-status` skips the probes. It asks the gateway for the services without their tools (`GET /api/integrations?tools=none`) |
 
 Status labels: `connected` (credentials resolve for you), `not connected`
@@ -26,7 +26,8 @@ that fails shows `unknown`.
 
 | Endpoint | Auth | Used for |
 |---|---|---|
-| `GET /api/integrations` | CLI token | The catalog: id, name, `authType`, category, tags, description, tools, `accessible` |
+| `GET /api/integrations` | CLI token | The catalog: id, name, `authType`, category, tags, description, tools, `accessible`, `requiredFields`, `optionalFields`. `?tools=none` leaves out each service's `tools`; `?service=<id>` answers `{ok, service}` (404 `not_found` when unknown). A long list names `next`; zuano follows it with `limit` and `cursor` |
+| `GET /api/v1/tools/search?q=&limit=&connectors=&catalog=&market=` | CLI token or key | `{tools, total, unconnected?, unconnectedTotal?}`; 404 on a gateway without it |
 | `GET /api/connections?service=<slug>` | CLI token (planned) | `{"connected": boolean}`; the preferred status source because it also covers declarative OAuth connectors. zuano falls back to the authorize probe below on 401, 403 or 404, or when the reply has no `connected` field, and stops asking for the rest of the run |
 | `GET /api/cli/services/authorize?service=<id>&scope=<tool>` | CLI token | `accountLinked` and `authorizationPath` for the status column and for waiting on a flow. It needs a tool name, so zuano passes the service's first tool |
 | `GET /api/connections` | browser session | Per-connector credential fields and OAuth state |

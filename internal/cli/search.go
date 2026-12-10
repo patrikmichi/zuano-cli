@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"net/http"
+	"net/url"
 
 	"encoding/json"
 	"errors"
@@ -21,12 +22,13 @@ import (
 const maxSearchLimit = 50
 
 type foundTool struct {
-	Tool        string `json:"tool"`
-	Description string `json:"description"`
-	Risk        string `json:"risk"`
-	ReadOnly    bool   `json:"readOnly"`
-	Source      string `json:"source,omitempty"`
-	Verified    bool   `json:"verified,omitempty"`
+	Tool         string `json:"tool"`
+	Description  string `json:"description"`
+	Risk         string `json:"risk"`
+	ReadOnly     bool   `json:"readOnly"`
+	Source       string `json:"source,omitempty"`
+	Alternatives int    `json:"alternatives,omitempty"`
+	Verified     bool   `json:"verified,omitempty"`
 }
 
 type searchOutcome struct {
@@ -107,7 +109,7 @@ the catalog you have not connected; they need ` + "`" + brand.Cmd("connect") + "
 			if err != nil {
 				return err
 			}
-			raw, err := gatewayToolResult(cmd.Context(), c, "search_tools", args2)
+			raw, err := searchTools(cmd.Context(), c, args2)
 			if err != nil {
 				return err
 			}
@@ -168,6 +170,41 @@ the catalog you have not connected; they need ` + "`" + brand.Cmd("connect") + "
 	cmd.Flags().StringVar(&market, "market", "", "Only apps made for this country, as a two-letter code")
 	cmd.Flags().StringSliceVar(&with, "with", nil, "Also offer recipes and skills: recipes, skills")
 	return cmd
+}
+
+// searchTools answers a tool search from GET /api/v1/tools/search, the route
+// made for scripts and the CLI, and falls back to the search_tools MCP tool on a
+// gateway without the route (404) and for a search that also asks for recipes or
+// skills, which only the tool carries. Both answer with the same document.
+func searchTools(ctx context.Context, c *client.Client, args map[string]any) (json.RawMessage, error) {
+	if include, _ := args["include"].([]string); len(include) > 0 {
+		return gatewayToolResult(ctx, c, "search_tools", args)
+	}
+	q := url.Values{}
+	q.Set("q", fmt.Sprint(args["query"]))
+	if n, ok := args["limit"].(int); ok {
+		q.Set("limit", strconv.Itoa(n))
+	}
+	if ids, ok := args["connectors"].([]string); ok && len(ids) > 0 {
+		q.Set("connectors", strings.Join(ids, ","))
+	}
+	if catalog, _ := args["catalog"].(bool); catalog {
+		q.Set("catalog", "true")
+	}
+	if market, ok := args["market"].(string); ok && market != "" {
+		q.Set("market", market)
+	}
+	status, raw, err := approvalsDo(ctx, c, controlRequest, http.MethodGet, "/api/v1/tools/search?"+q.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case status == http.StatusNotFound:
+		return gatewayToolResult(ctx, c, "search_tools", args)
+	case status != http.StatusOK:
+		return nil, gatewayStatusError(status, raw)
+	}
+	return raw, nil
 }
 
 // gatewayToolResult calls one of the gateway's own tools on the aggregate MCP

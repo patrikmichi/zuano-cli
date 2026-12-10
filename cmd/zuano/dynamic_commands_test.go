@@ -85,14 +85,14 @@ func TestFlagValueIsNotAskedForAsAService(t *testing.T) {
 		t.Error("slack was not registered")
 	}
 
-	// A flag the root does not know: its value may be the word, so the list is read and only named services are registered.
+	// A flag the root does not know: its value may be the word, so the list is read without tools and only named services are registered.
 	asked = nil
 	root = newRootCmd()
 	if err := prepareDynamicCommands(root, []string{"--mystery", "slack", "list"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(asked) != 1 || asked[0] != "" {
-		t.Errorf("unclear command line asked %v, want the whole list once", asked)
+	if len(asked) != 1 || asked[0] != "tools=none" {
+		t.Errorf("unclear command line asked %v, want the list without tools once", asked)
 	}
 	var names []string
 	for _, c := range root.Commands() {

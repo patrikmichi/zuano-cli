@@ -465,7 +465,7 @@ func toolHitServices(ctx context.Context, c *client.Client, query string) map[st
 	if query == "" || len(query) > 500 {
 		return nil
 	}
-	raw, err := gatewayToolResult(ctx, c, "search_tools", map[string]any{"query": query, "limit": maxSearchLimit, "catalog": true, "include": []string{}})
+	raw, err := searchTools(ctx, c, map[string]any{"query": query, "limit": maxSearchLimit, "catalog": true, "include": []string{}})
 	if err != nil {
 		return nil
 	}

@@ -715,6 +715,7 @@ GET /api/v1/sessions/{}/tools
 GET /api/v1/sso
 GET /api/v1/sso/attempts
 GET /api/v1/support-grants
+GET /api/v1/tools/search
 GET /api/v1/trigger-types
 GET /api/v1/trigger-types/{}
 GET /api/v1/triggers

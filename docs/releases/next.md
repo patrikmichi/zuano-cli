@@ -88,3 +88,9 @@ changed their flags or their output.
   `message` is shown in preference to its `error` code.
 - The embedded policy file schema is the gateway's current one, so `policy`
   files that use the newer fields validate.
+- `zuano services`, `help-tools`, `connect` and the service commands follow the
+  gateway's `next` cursor to the end of a list, and read `?service=` as one
+  object. `zuano search` and the tool lookup of `zuano connectors` use
+  `GET /api/v1/tools/search`, and fall back to the `search_tools` tool on a
+  gateway without it; a search that asks `--with recipes,skills` still uses the
+  tool.

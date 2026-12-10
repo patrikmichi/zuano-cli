@@ -133,33 +133,53 @@ func (c *brokerConn) collect(id uint32, o exchangeOpts) brokerResult {
 	}
 	var res brokerResult
 	timeout := time.After(wait)
+	// handle returns true when the stream is over.
+	handle := func(f Frame) bool {
+		switch f.Type {
+		case FrameData:
+			if !o.noCredit {
+				raw, _ := json.Marshal(map[string]int{"credit_bytes": len(f.Payload)})
+				c.send(Frame{Type: FrameWindow, StreamID: id, Payload: raw})
+			}
+			if f.Flags&FlagHeader != 0 {
+				res.Header = f.Payload
+			} else {
+				res.Chunks = append(res.Chunks, f.Payload)
+			}
+		case FrameEnd:
+			res.End = f.Payload
+			return true
+		case FrameError:
+			var e errorPayload
+			_ = json.Unmarshal(f.Payload, &e)
+			res.Err = &e
+			return true
+		}
+		return false
+	}
 	for {
 		select {
 		case f := <-c.stream(id):
-			switch f.Type {
-			case FrameData:
-				if !o.noCredit {
-					raw, _ := json.Marshal(map[string]int{"credit_bytes": len(f.Payload)})
-					c.send(Frame{Type: FrameWindow, StreamID: id, Payload: raw})
-				}
-				if f.Flags&FlagHeader != 0 {
-					res.Header = f.Payload
-				} else {
-					res.Chunks = append(res.Chunks, f.Payload)
-				}
-			case FrameEnd:
-				res.End = f.Payload
-				return res
-			case FrameError:
-				var e errorPayload
-				_ = json.Unmarshal(f.Payload, &e)
-				res.Err = &e
+			if handle(f) {
 				return res
 			}
 		case <-timeout:
 			c.t.Fatalf("no response on stream %d (header %v, %d chunks)", id, res.Header != nil, len(res.Chunks))
 		case <-c.closed:
-			c.t.Fatal("the agent closed the connection")
+			// The connection may end right after the agent's last frame; what was
+			// received before it ended still counts, and arrives first.
+			for {
+				select {
+				case f := <-c.stream(id):
+					if handle(f) {
+						return res
+					}
+					continue
+				default:
+				}
+				break
+			}
+			c.t.Fatal("the agent closed the connection before the stream ended")
 		}
 	}
 }

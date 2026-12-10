@@ -266,11 +266,18 @@ func (s *Shim) decideCall(ctx context.Context, m Message, internal json.RawMessa
 			s.logf("the firewall cleaned the arguments of %s (%s)", name, cleanedSummary(d.Rules, s.changedFields(name, args, d.Arguments)))
 		}
 		werr := s.forward(internal, m.Method, params)
-		if s.step(internal, evSent, pending{}) && werr == nil {
+		cancelled := s.step(internal, evSent, pending{})
+		if werr != nil {
+			// The server never got it: the agent is told now, and the gateway
+			// is told the call failed, not at shutdown.
+			s.step(internal, evAbandon, pending{})
+			return s.toAgent.JSON(errorResponse(m.ID, -32603, "the call was not made: the server could not be reached"))
+		}
+		if cancelled {
 			// The agent gave up while the call was being written.
 			return s.toChild.JSON(cancelNotice(internal))
 		}
-		return werr
+		return nil
 	case "pending":
 		s.step(internal, evDenied, pending{})
 		text := "This call needs approval. " + d.Message

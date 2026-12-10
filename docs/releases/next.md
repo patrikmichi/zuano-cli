@@ -185,3 +185,5 @@ changed their flags or their output.
   JSON-RPC error), so a cancel behind a call is read while the gateway is still
   deciding. A call cancelled before it was written is never given to the
   server; initialize, lists and notifications keep their order.
+- A call the gateway allowed but that cannot be written to the server is
+  answered with an error at once and reported as failed, not at shutdown.

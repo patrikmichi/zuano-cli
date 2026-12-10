@@ -17,6 +17,7 @@ type rig struct {
 	agent    *LineWriter
 	agentEnd io.Closer
 	server   *LineReader // what the server receives
+	serverRC io.Closer
 	serverW  *LineWriter // what the server sends
 	serverWC io.Closer
 	out      chan Message // what the agent receives
@@ -29,7 +30,7 @@ func newRig(t *testing.T, gov Governor) *rig {
 	toChildR, toChildW := io.Pipe()
 	fromChildR, fromChildW := io.Pipe()
 	outR, outW := io.Pipe()
-	r := &rig{t: t, agent: NewLineWriter(agentW), agentEnd: agentW, server: NewLineReader(toChildR), serverW: NewLineWriter(fromChildW), serverWC: fromChildW, out: make(chan Message, 256), done: make(chan error, 1)}
+	r := &rig{t: t, agent: NewLineWriter(agentW), agentEnd: agentW, server: NewLineReader(toChildR), serverRC: toChildR, serverW: NewLineWriter(fromChildW), serverWC: fromChildW, out: make(chan Message, 256), done: make(chan error, 1)}
 	sh := &Shim{Gov: gov, Agent: agentR, Out: outW, Child: fromChildR, ChildW: toChildW, Logf: func(string, ...any) {}}
 	go func() { r.done <- sh.Run(context.Background()); _ = outW.Close() }()
 	go func() {
@@ -304,5 +305,23 @@ func TestNoUnscreenedResultAndNoCancelledCallReachesAnyoneInAnyOrder(t *testing.
 			}
 		}
 		mu.Unlock()
+	}
+}
+
+func TestACallThatCannotBeWrittenToTheServerIsSettledAtOnce(t *testing.T) {
+	var rep reported
+	r := newRig(t, allowing(&rep))
+	_ = r.serverRC.Close() // the server no longer reads; the agent's side stays open
+	r.send(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read"}}`)
+	m, ok := r.agentNext()
+	if !ok || string(m.ID) != "3" || len(m.Error) == 0 {
+		t.Errorf("the agent was told %+v %v", m, ok)
+	}
+	if got := waitReports(t, &rep, 1); fmt.Sprint(got) != "[true]" {
+		t.Errorf("reports = %v", got)
+	}
+	r.stop()
+	if got := rep.get(); len(got) != 1 {
+		t.Errorf("reports = %v", got)
 	}
 }

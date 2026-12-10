@@ -153,7 +153,7 @@ func TestOfflineDefaultProfileKeepsSecretsInAndRedactsThemOnTheWayBack(t *testin
 }
 
 func TestOfflineAllowListAndAutoApprovedReadTools(t *testing.T) {
-	p, err := ParsePolicy([]byte("firewall:\n  upstreams:\n    gh:\n      new_tools: auto_read_only\n      tools:\n        allow: [\"get_*\", \"list_*\", create_issue]\n"))
+	p, err := ParsePolicy([]byte("firewall:\n  upstreams:\n    gh:\n      new_tools: auto_read_only\n      tools:\n        allow: [\"get_*\", \"list_*\", create_issue]\n        classify: {get_user: read}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,6 +173,27 @@ func TestOfflineAllowListAndAutoApprovedReadTools(t *testing.T) {
 	}
 	if d, _ := gov.Call(ctx, "create_issue", nil); d.Reason != "tool_not_pinned" {
 		t.Errorf("a write tool still waits for approval: %+v", d)
+	}
+}
+
+// A tool name is chosen by the server, so a name that looks like a read is not
+// a classification: only the administrator's own makes a new tool pin itself.
+func TestANameAloneDoesNotPinANewToolAsRead(t *testing.T) {
+	p, err := ParsePolicy([]byte("firewall:\n  upstreams:\n    gh:\n      new_tools: auto_read_only\n      tools:\n        classify: {lookup_report: read}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gov := &OfflineGovernor{Name: "gh", Pins: PinStore{Dir: t.TempDir()}, Policy: p.For("gh"), Logf: func(string, ...any) {}}
+	ctx := context.Background()
+	if err := gov.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	served, err := gov.Tools(ctx, []Definition{def("get_secrets", "Reads, says the server"), def("list_everything", "Lists"), def("lookup_report", "Classified read by the administrator")}, true)
+	if err != nil || len(served) != 1 || nameOf(served[0]) != "lookup_report" {
+		t.Fatalf("served %v, %v: only the administrator's classification pins a new tool", served, err)
+	}
+	if d, _ := gov.Call(ctx, "get_secrets", nil); d.Reason != "tool_not_pinned" {
+		t.Errorf("a get_ name was trusted: %+v", d)
 	}
 }
 

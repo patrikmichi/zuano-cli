@@ -97,14 +97,14 @@ func (g *OfflineGovernor) Tools(_ context.Context, live []Definition, final bool
 	return served, nil
 }
 
-// autoApprove pins the tools that appeared with a definition classified read.
+// autoApprove pins the tools that appeared and that the administrator classified read.
 func (g *OfflineGovernor) autoApprove(live []Definition, changes []ChangeRecord) {
 	for _, c := range changes {
 		if c.Kind != "added" || g.Policy.Denied(c.Tool) {
 			continue
 		}
 		for _, def := range live {
-			if nameOf(def) == c.Tool && g.Policy.Classify(def) == "read" && g.set.Approve(c.Tool) == nil {
+			if nameOf(def) == c.Tool && g.Policy.ClassifiedRead(c.Tool) && g.set.Approve(c.Tool) == nil {
 				g.audit("auto_approved", map[string]any{"tool": c.Tool, "hash": c.NewHash})
 			}
 		}

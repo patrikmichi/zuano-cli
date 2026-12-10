@@ -58,7 +58,7 @@ firewall:
   upstreams:
     files:
       on_definition_change: block   # or warn: keep serving the approved definition
-      new_tools: hidden             # or auto_read_only: pin a tool classified read at once
+      new_tools: hidden             # or auto_read_only: pin at once a new tool you classified read (a name is not enough)
       tools:
         allow: ["read_*", "list_*"] # only these, when the list is not empty
         deny: ["delete_*"]

@@ -58,7 +58,8 @@ type UpstreamPolicy struct {
 	// (keep serving the pinned definition).
 	OnDefinitionChange string `json:"on_definition_change"`
 	// NewTools is hidden (a new tool waits for approval) or auto_read_only (a
-	// new tool classified read is pinned at once).
+	// new tool the administrator classified read, under tools.classify, is
+	// pinned at once; a name the server chose does not count).
 	NewTools string `json:"new_tools"`
 	Tools    struct {
 		Allow    []string          `json:"allow"`
@@ -239,6 +240,11 @@ var verbRisk = []struct {
 	{"outward", []string{"send", "post", "publish", "notify", "invite", "share", "transfer", "pay", "refund", "email", "tweet", "broadcast"}},
 	{"write", []string{"create", "update", "set", "write", "upload", "merge", "close", "edit", "add", "put", "patch", "move", "rename", "run", "exec"}},
 	{"read", []string{"get", "list", "search", "read", "describe", "find", "fetch", "show", "query", "lookup", "view"}},
+}
+
+// ClassifiedRead reports whether the administrator classified the tool read.
+func (u UpstreamPolicy) ClassifiedRead(tool string) bool {
+	return u.Tools.Classify[tool] == "read"
 }
 
 // Classify gives a tool's risk class: the administrator's classification, or

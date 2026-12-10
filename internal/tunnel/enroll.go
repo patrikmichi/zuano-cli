@@ -98,7 +98,11 @@ func appRequest(ctx context.Context, c *http.Client, method, rawURL string, auth
 	if auth != "" {
 		req.Header.Set("Authorization", "Bearer "+auth)
 	}
-	resp, err := c.Do(req)
+	// The tokens in this request belong to the app address that was given; a
+	// redirect is an answer to refuse, not a place to send them on to.
+	noRedirects := *c
+	noRedirects.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := noRedirects.Do(req)
 	if err != nil {
 		return fmt.Errorf("%s %s: %w", method, req.URL.Path, err)
 	}

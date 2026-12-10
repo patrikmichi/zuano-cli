@@ -1,6 +1,10 @@
 package mcpwrap
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/patrikmichi/zuano-cli/internal/signing"
+)
 
 // Message is one JSON-RPC message.
 type Message struct {
@@ -24,6 +28,20 @@ func parse(raw []byte) (Message, bool) {
 		return Message{}, false
 	}
 	return m, true
+}
+
+// parseChecked reads a message that will be checked and then forwarded. A
+// message that can be read two ways (a repeated key, or keys differing only in
+// case) is refused: the policy would decide on one reading and the other side
+// act on the other. It returns the message re-encoded, which is what must be
+// forwarded, not the bytes that were read.
+func parseChecked(raw []byte) (Message, []byte, bool) {
+	_, canonical, err := signing.Unambiguous(raw)
+	if err != nil {
+		return Message{}, nil, false
+	}
+	m, ok := parse(canonical)
+	return m, canonical, ok
 }
 
 // errorResponse answers a request with a JSON-RPC error.

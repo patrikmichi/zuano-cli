@@ -441,9 +441,11 @@ func (ex *exchange) serveMCPHTTP(t Target) *ExecError {
 		return xerr
 	}
 	if strings.EqualFold(h.Method, http.MethodPost) {
-		if _, xerr := CheckMCPBody(t, pre); xerr != nil {
+		_, checked, xerr := CheckMCPBody(t, pre)
+		if xerr != nil {
 			return xerr
 		}
+		pre = checked
 	}
 	var rd io.Reader = http.NoBody
 	if len(pre) > 0 {
@@ -469,9 +471,11 @@ func (ex *exchange) serveMCPStdio(t Target) *ExecError {
 	if xerr := checkBodyDigest(ex.req.Header, pre); xerr != nil {
 		return xerr
 	}
-	if _, xerr := CheckMCPBody(t, pre); xerr != nil {
+	_, checked, xerr := CheckMCPBody(t, pre)
+	if xerr != nil {
 		return xerr
 	}
+	pre = checked
 	sup := ex.a.supervisor(t)
 	started := time.Now()
 	out, xerr := sup.Call(ex.ctx, pre, ex.req.Header.MaxResponseBytes)

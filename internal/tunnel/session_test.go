@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -69,7 +70,7 @@ func TestAgentServesMCPHTTPThroughTheTunnel(t *testing.T) {
 	r := newRig(t, "  - name: crm\n    kind: mcp_http\n    url: "+up.URL+"/mcp\n    allow_loopback: true\n    mcp: { tools: [\"crm_*\"] }\n", nil)
 	ok := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"crm_find"}}`
 	req := r.seal(RequestHeader{Target: "crm", Kind: KindMCPHTTP, Method: "POST", Path: "/"}, []byte(ok))
-	if res := r.open(req, r.conn.run(req, exchangeOpts{})); !strings.Contains(string(res.Body), `"ok":true`) || body != ok {
+	if res := r.open(req, r.conn.run(req, exchangeOpts{})); !strings.Contains(string(res.Body), `"ok":true`) || !sameJSON(body, ok) {
 		t.Errorf("response = %s, upstream got %q", res.Body, body)
 	}
 	body = ""
@@ -545,4 +546,11 @@ func TestHealthEndpoints(t *testing.T) {
 	if err := r.a.ServeHealth(context.Background(), "256.0.0.1:1"); err == nil {
 		t.Error("a bad address was served")
 	}
+}
+
+// sameJSON reports whether two documents hold the same values; the agent
+// forwards the message it checked, re-encoded, so key order may differ.
+func sameJSON(a, b string) bool {
+	var x, y any
+	return json.Unmarshal([]byte(a), &x) == nil && json.Unmarshal([]byte(b), &y) == nil && reflect.DeepEqual(x, y)
 }

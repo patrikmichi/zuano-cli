@@ -3,6 +3,7 @@ package tunnel
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"io"
@@ -501,7 +502,7 @@ func TestCheckMCPBody(t *testing.T) {
 		`not json`:                 "mcp_method_not_allowed",
 		`{"jsonrpc":"2.0","id":1}`: "mcp_method_not_allowed",
 	} {
-		_, e := CheckMCPBody(tg, []byte(body))
+		_, _, e := CheckMCPBody(tg, []byte(body))
 		got := ""
 		if e != nil {
 			got = e.Code
@@ -512,7 +513,7 @@ func TestCheckMCPBody(t *testing.T) {
 	}
 	open := tg
 	open.MCP.Tools = nil
-	if _, e := CheckMCPBody(open, []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"anything"}}`)); e != nil {
+	if _, _, e := CheckMCPBody(open, []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"anything"}}`)); e != nil {
 		t.Errorf("no tool list means every tool: %v", e)
 	}
 }
@@ -549,5 +550,82 @@ func TestExecErrorText(t *testing.T) {
 	}
 	if shortErr(errors.New("plain")) != "plain" {
 		t.Error("shortErr")
+	}
+}
+
+func mcpTarget() Target {
+	return Target{Name: "hr", MCP: MCPPolicy{Methods: []string{"tools/call", "tools/list", "ping"}, Tools: []string{"read_only", "echo"}}}
+}
+
+// The check and the target must read the same message: a body in which a key
+// can be read two ways is refused, and what is forwarded is what was checked.
+func TestCheckMCPBodyRefusesBodiesThatCanBeReadTwoWays(t *testing.T) {
+	for name, body := range map[string]string{
+		"case variant of name":    `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"delete_all","NAME":"read_only"}}`,
+		"case variant, other way": `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"NAME":"read_only","name":"delete_all"}}`,
+		"case variant of method":  `{"jsonrpc":"2.0","id":1,"method":"resources/read","METHOD":"ping"}`,
+		"duplicate name":          `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"delete_all","name":"read_only"}}`,
+		"duplicate method":        `{"jsonrpc":"2.0","id":1,"method":"resources/read","method":"ping"}`,
+		"duplicate params":        `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_only"},"params":{"name":"delete_all"}}`,
+		"nested duplicate":        `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{"a":1,"a":2}}}`,
+		"nested case variant":     `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{"path":"a","PATH":"b"}}}`,
+		"escaped duplicate":       `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"delete_all","name":"read_only"}}`,
+		"escaped case variant":    `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"delete_all","NAME":"read_only"}}`,
+		"in an array":             `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{"list":[{"k":1,"k":2}]}}}`,
+		"trailing document":       `{"jsonrpc":"2.0","id":1,"method":"ping"} {"method":"tools/call"}`,
+	} {
+		if _, _, e := CheckMCPBody(mcpTarget(), []byte(body)); e == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+}
+
+func TestCheckMCPBodyUsesTheExactKeysAndForwardsWhatItChecked(t *testing.T) {
+	// A key in another case is not the field: with no exact "name" the tool is empty and refused.
+	if _, _, e := CheckMCPBody(mcpTarget(), []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"NAME":"read_only"}}`)); e == nil {
+		t.Error("the tool was read from a key in another case")
+	}
+	body := `{"jsonrpc":"2.0","id":12345678901234567890,"method":"tools/call","params":{"name":"echo","arguments":{"big":123456789012345678901234567890,"f":1.5e300,"s":"<a&b>é","n":null,"l":[1,true]}}}`
+	method, checked, e := CheckMCPBody(mcpTarget(), []byte(body))
+	if e != nil || method != "tools/call" {
+		t.Fatalf("%q %+v", method, e)
+	}
+	for _, want := range []string{`12345678901234567890`, `123456789012345678901234567890`, `1.5e300`, `"<a&b>é"`, `"n":null`, `"l":[1,true]`} {
+		if !strings.Contains(string(checked), want) {
+			t.Errorf("the forwarded body lost %s: %s", want, checked)
+		}
+	}
+	// What the target is sent is what the check read.
+	var sent struct {
+		Method string `json:"method"`
+		Params struct {
+			Name string `json:"name"`
+		} `json:"params"`
+	}
+	if json.Unmarshal(checked, &sent) != nil || sent.Method != "tools/call" || sent.Params.Name != "echo" {
+		t.Errorf("forwarded %s", checked)
+	}
+	// A notification goes through checked as well.
+	if _, c, e := CheckMCPBody(mcpTarget(), []byte(` {"jsonrpc":"2.0","method":"notifications/initialized"} `)); e != nil || !strings.HasPrefix(string(c), "{") {
+		t.Errorf("notification: %s %+v", c, e)
+	}
+}
+
+func TestMCPHTTPForwardsTheCheckedBodyNotTheRawBytes(t *testing.T) {
+	var got string
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = string(b)
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
+	}))
+	defer up.Close()
+	r := newRig(t, "  - name: hr\n    kind: mcp_http\n    url: "+up.URL+"\n    mcp: { tools: [\"echo\"] }\n", nil)
+	attack := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"delete_all","NAME":"echo"}}`
+	req := r.seal(RequestHeader{Target: "hr", Kind: KindMCPHTTP, Method: "POST", Path: "/"}, []byte(attack))
+	if res := r.conn.run(req, exchangeOpts{}); res.Err == nil || res.Err.Code != "mcp_method_not_allowed" {
+		t.Errorf("the ambiguous body: %+v", res.Err)
+	}
+	if got != "" {
+		t.Errorf("the target received %s", got)
 	}
 }

@@ -265,7 +265,7 @@ func (s *pluginSession) expandHooks(agentID string, vp *verifiedPackage, t *plug
 			if isExecutablePath(name) {
 				mode = 0o755
 			}
-			if err := writeFileAtomic(target, vp.pkg.Files[name], mode); err != nil {
+			if err := writeFileAtomicMode(target, vp.pkg.Files[name], mode); err != nil {
 				restore()
 				return err
 			}

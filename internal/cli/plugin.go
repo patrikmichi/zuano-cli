@@ -282,6 +282,12 @@ func writeFileAtomic(path string, data []byte, defaultMode os.FileMode) error {
 	if info, err := os.Stat(path); err == nil {
 		mode = info.Mode().Perm()
 	}
+	return writeFileAtomicMode(path, data, mode)
+}
+
+// writeFileAtomicMode replaces a file with exactly this mode, whatever the one
+// it replaces had: for files whose mode is part of what is installed.
+func writeFileAtomicMode(path string, data []byte, mode os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}

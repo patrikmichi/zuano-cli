@@ -1,6 +1,7 @@
 package tunnel
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
@@ -14,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -382,4 +384,27 @@ func gatewayAcceptsEnrollment(raw []byte) bool {
 	signed := append([]byte(strings.TrimSuffix(string(raw), tailText)), '}')
 	sum := sha256.Sum256([]byte(req.Token))
 	return ed25519.Verify(ed25519.PublicKey(sign), digestOf("ctun.v1 enroll", signed, sum[:]), proof)
+}
+
+// The app address is where the enrollment token and the agent's tokens go: a
+// redirect to another host must not carry them along.
+func TestAppRequestsDoNotFollowRedirects(t *testing.T) {
+	var reached atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached.Add(1)
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	defer other.Close()
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/steal", http.StatusTemporaryRedirect)
+	}))
+	defer app.Close()
+	var out map[string]any
+	err := appRequest(context.Background(), &http.Client{}, http.MethodPost, app.URL+"/api/x", "secret-token", map[string]string{"a": "b"}, &out)
+	if err == nil {
+		t.Error("a redirect was taken as an answer")
+	}
+	if reached.Load() != 0 {
+		t.Errorf("the redirect target was reached %d times", reached.Load())
+	}
 }

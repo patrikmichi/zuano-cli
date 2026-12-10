@@ -112,10 +112,18 @@ func (s *Shim) fromAgent(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		m, ok := parse(raw)
+		m, checked, ok := parseChecked(raw)
 		if !ok {
+			if !json.Valid(raw) {
+				continue
+			}
+			// What cannot be read one way is not acted on; the sender is told.
+			if err := s.toAgent.JSON(Message{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: mustJSON(map[string]any{"code": -32600, "message": "the message is not valid, or can be read in more than one way"})}); err != nil {
+				return err
+			}
 			continue
 		}
+		raw = checked
 		if !m.IsRequest() {
 			if err := s.toChild.Raw(raw); err != nil {
 				return err
@@ -211,9 +219,11 @@ func (s *Shim) fromChild(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		m, ok := parse(raw)
+		m, checked, ok := parseChecked(raw)
+		raw = checked
 		switch {
 		case !ok:
+			s.logf("a message from the server was dropped: it is not valid, or can be read in more than one way")
 			continue
 		case m.IsRequest():
 			// The server asking the agent for something: refused.

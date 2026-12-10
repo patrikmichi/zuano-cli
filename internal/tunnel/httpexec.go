@@ -6,7 +6,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/patrikmichi/zuano-cli/internal/signing"
 )
 
 // ExecError is a refusal or failure the agent reports with an ERROR frame.
@@ -649,42 +650,46 @@ func (s *scrubber) Read(p []byte) (int, error) {
 
 // CheckMCPBody validates a JSON-RPC body against an MCP target: one message
 // (never a batch), a method the target serves and, for tools/call, a tool the
-// local allowlist names.
-func CheckMCPBody(t Target, body []byte) (method string, err *ExecError) {
+// local allowlist names. The body is read strictly: an object that repeats a
+// key, or has two keys that differ only in letter case, can be read two ways
+// (encoding/json takes the last duplicate and matches any case), so it is
+// refused. The fields are read by their exact names, and the bytes returned
+// are the checked message re-encoded, which is what must be forwarded: the
+// original bytes may be read otherwise by the target.
+func CheckMCPBody(t Target, body []byte) (method string, checked []byte, err *ExecError) {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 || trimmed[0] == '[' {
-		return "", refuse("mcp_method_not_allowed", "a batch or empty body is not served")
+		return "", nil, refuse("mcp_method_not_allowed", "a batch or empty body is not served")
 	}
-	var msg struct {
-		ID     json.RawMessage `json:"id"`
-		Method string          `json:"method"`
-		Params json.RawMessage `json:"params"`
+	tree, checked, derr := signing.Unambiguous(trimmed)
+	msg, isObject := tree.(map[string]any)
+	if derr != nil || !isObject {
+		return "", nil, refuse("mcp_method_not_allowed", "the body is not an unambiguous JSON-RPC request")
 	}
-	if json.Unmarshal(trimmed, &msg) != nil || msg.Method == "" {
-		return "", refuse("mcp_method_not_allowed", "the body is not a JSON-RPC request")
+	method, _ = msg["method"].(string)
+	if method == "" {
+		return "", nil, refuse("mcp_method_not_allowed", "the body is not a JSON-RPC request")
 	}
 	// The session notifications of a client are not requests: they carry no
 	// id and do nothing a target could leak through.
-	if len(msg.ID) == 0 && strings.HasPrefix(msg.Method, "notifications/") {
-		return msg.Method, nil
+	if _, hasID := msg["id"]; !hasID && strings.HasPrefix(method, "notifications/") {
+		return method, checked, nil
 	}
-	if !contains(t.MCP.Methods, msg.Method) {
-		return msg.Method, refuse("mcp_method_not_allowed", msg.Method+" is not in the target's mcp.methods")
+	if !contains(t.MCP.Methods, method) {
+		return method, nil, refuse("mcp_method_not_allowed", method+" is not in the target's mcp.methods")
 	}
-	if msg.Method == "tools/call" && len(t.MCP.Tools) > 0 {
-		var p struct {
-			Name string `json:"name"`
-		}
-		_ = json.Unmarshal(msg.Params, &p)
+	if method == "tools/call" && len(t.MCP.Tools) > 0 {
+		params, _ := msg["params"].(map[string]any)
+		name, _ := params["name"].(string)
 		ok := false
 		for _, g := range t.MCP.Tools {
-			if m, _ := path.Match(g, p.Name); m {
+			if m, _ := path.Match(g, name); m {
 				ok = true
 			}
 		}
 		if !ok {
-			return msg.Method, refuse("mcp_tool_not_allowed", "the tool is not in the target's mcp.tools")
+			return method, nil, refuse("mcp_tool_not_allowed", "the tool is not in the target's mcp.tools")
 		}
 	}
-	return msg.Method, nil
+	return method, checked, nil
 }

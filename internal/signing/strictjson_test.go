@@ -36,3 +36,22 @@ func TestDecodeStrictKeepsNumbersAndNulls(t *testing.T) {
 		t.Errorf("canonical = %s, %v", out, err)
 	}
 }
+
+func TestUnambiguousRefusesWhatTwoParsersWouldReadDifferently(t *testing.T) {
+	for name, doc := range map[string]string{
+		"duplicate":     `{"a":1,"a":2}`,
+		"case variant":  `{"name":"x","NAME":"y"}`,
+		"escaped":       `{"name":"x","\u006eame":"y"}`,
+		"nested":        `{"p":{"k":1,"K":2}}`,
+		"in an array":   `{"l":[{"k":1,"k":1}]}`,
+		"two documents": `{"a":1}{"a":2}`,
+	} {
+		if _, _, err := Unambiguous([]byte(doc)); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	_, enc, err := Unambiguous([]byte(`{"b":12345678901234567890123,"a":"<&>","c":[1.5e300,null]}`))
+	if err != nil || string(enc) != `{"a":"<&>","b":12345678901234567890123,"c":[1.5e300,null]}` {
+		t.Errorf("%s %v", enc, err)
+	}
+}

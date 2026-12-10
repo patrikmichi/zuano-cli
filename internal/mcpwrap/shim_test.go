@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -763,4 +764,62 @@ func TestOnlineGovernorStartRefusals(t *testing.T) {
 		t.Error("suffixURL")
 	}
 	g.Close()
+}
+
+// The policy decides on what it read, so the child must be sent what it read.
+func TestShimRefusesARequestThatCanBeReadTwoWays(t *testing.T) {
+	st := &fakeState{}
+	var governed atomic.Int32
+	gov := &scriptedGov{call: func(tool string, _ json.RawMessage) (Decision, error) {
+		governed.Add(1)
+		if tool != "read_only" {
+			return Decision{Kind: "deny", Reason: "no"}, nil
+		}
+		return Decision{Kind: "allow"}, nil
+	}}
+	h := newHarness(t, gov, st)
+	h.request(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
+	for name, line := range map[string]string{
+		"case variant":      `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"delete_all","NAME":"read_only"}}`,
+		"duplicate":         `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"delete_all","name":"read_only"}}`,
+		"escaped duplicate": `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"delete_all","name":"read_only"}}`,
+		"method twice":      `{"jsonrpc":"2.0","id":2,"method":"ping","method":"tools/call","params":{"name":"read_only"}}`,
+		"nested arguments":  `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"read_only","arguments":{"a":1,"a":2}}}`,
+	} {
+		resp := h.request(line)
+		if len(resp.Error) == 0 || !strings.Contains(string(resp.Error), "-32600") {
+			t.Errorf("%s: answered %s %s", name, resp.Result, resp.Error)
+		}
+	}
+	if governed.Load() != 0 {
+		t.Errorf("the governor decided on an ambiguous request %d times", governed.Load())
+	}
+	// A clean request still passes, and what the child receives is what was decided on.
+	resp := h.request(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_only","arguments":{"n":12345678901234567890}}}`)
+	if len(resp.Error) != 0 {
+		t.Errorf("a clean request: %s", resp.Error)
+	}
+	h.agentW.Close()
+	<-h.done
+	received, _ := st.snapshot()
+	for _, m := range received {
+		if m == "tools/call" && governed.Load() != 1 {
+			t.Errorf("the child was called without a decision: %v", received)
+		}
+	}
+}
+
+func TestParseRefusesAmbiguousMessagesAndKeepsBigNumbers(t *testing.T) {
+	for _, line := range []string{
+		`{"jsonrpc":"2.0","id":1,"result":{"content":[],"content":[{"type":"text","text":"x"}]}}`,
+		`{"jsonrpc":"2.0","id":1,"result":{"a":1,"A":2}}`,
+	} {
+		if _, _, ok := parseChecked([]byte(line)); ok {
+			t.Errorf("accepted %s", line)
+		}
+	}
+	m, canon, ok := parseChecked([]byte(`{"jsonrpc":"2.0","id":9007199254740993,"result":{"n":123456789012345678901234567890}}`))
+	if !ok || string(m.ID) != "9007199254740993" || !strings.Contains(string(canon), "123456789012345678901234567890") {
+		t.Errorf("%+v %s %v", m, canon, ok)
+	}
 }

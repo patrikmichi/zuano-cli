@@ -50,8 +50,8 @@ in `internal/evidence/testdata/` come from the gateway's `compliance:fixture` sc
 
 The gateway's OpenAPI document (`gateway/openapi/v1.json`) is vendored as
 `internal/cli/testdata/contracts/openapi-v1.json`; `ZUANO_GATEWAY_OPENAPI`
-names the gateway's own copy. The vendored copy is the integration branch's
-document as it stood at 81fba9cf2, unedited (`make gen-openapi` copies it): the run, firewall, knowledge base,
+names the gateway's own copy. The vendored copy is the main branch's
+document as it stood at 0378af853, unedited (`make gen-openapi` copies it): the run, firewall, knowledge base,
 approval, billing, chat, approval-route, agent-to-agent and SDK session routes are all in it, so nothing is merged in by
 hand. Regenerate it by copying `gateway/openapi/v1.json` from the integration
 branch. An operation names its own `servers` entry when it is not under

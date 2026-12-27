@@ -1,0 +1,13 @@
+title = "zuano-cli"
+
+[extend]
+useDefault = true
+
+# The gateway's webhook signing vector carries two signing secrets so that
+# signatures can be checked against the gateway's own. They decode to
+# "zuano-test-vector-secret-0123456" and "zuano-previous-secret-0123456789":
+# fixed test values, not credentials.
+[[allowlists]]
+description = "webhook signing vector secrets"
+paths = ['''internal/webhooksign/testdata/vectors\.json''']
+regexes = ['''whsec_enVhbm8tdGVzdC12ZWN0b3Itc2VjcmV0LTAxMjM0NTY=''', '''whsec_enVhbm8tcHJldmlvdXMtc2VjcmV0LTAxMjM0NTY3ODk=''']

@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/patrikmichi/zuano-cli/internal/agentport"
+	"github.com/patrikmichi/zuano-cli/internal/brand"
 	"github.com/patrikmichi/zuano-cli/internal/catalog"
 	"github.com/patrikmichi/zuano-cli/internal/client"
 )
@@ -29,9 +30,13 @@ func SkillInstallCmd() *cobra.Command {
 		scopeFlag  string
 		dryRun     bool
 		strict     bool
+		acceptLoss bool
 		version    string
 		channel    string
 		gatewayURL string
+		sig        signingFlags
+		reqs       requirementOpts
+		jsonOut    bool
 	)
 
 	cmd := &cobra.Command{
@@ -51,12 +56,19 @@ like a path (contains a path separator) but doesn't exist on disk is
 reported as a missing local path rather than guessed at as a catalog id.
 
 A catalog-id install requires a reachable, authenticated gateway
-(GATEWAY_URL/GATEWAY_API_KEY env vars, or a prior 'zuano login') and fails
+(ZUANO_URL/ZUANO_API_KEY env vars, or a prior 'zuano login') and fails
 closed — no partial writes — on: no gateway configured / --offline, a
 content-hash mismatch, a missing/failed scan verdict, or a malformed bundle.
 
 If --to is omitted, installs to every provider detected as installed on
 this machine.
+
+A catalog skill can declare the connectors it needs (requires.connectors).
+Before installing, zuano asks the gateway which of them you have not
+connected and offers 'zuano connect <slug>' for each, then checks again.
+--yes connects without asking, --no-connect only reports. If something is
+still missing the install fails; --ignore-requirements installs anyway with
+a warning. 'zuano skill info <id>' shows the same status without installing.
 
 Examples:
   zuano skill install ./my-skill --to claude
@@ -65,25 +77,39 @@ Examples:
   zuano skill install pr-triage --version 1.4.2 --channel beta --to claude`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if reqs.yes && reqs.noConnect {
+				return fmt.Errorf("--yes and --no-connect cannot be used together")
+			}
+			reqs.dryRun, reqs.gatewayURL = dryRun, gatewayURL
 			return runSkillInstall(cmd, args[0], skillInstallOpts{
 				to:         toFlags,
 				scope:      scopeFlag,
 				dryRun:     dryRun,
 				strict:     strict,
+				acceptLoss: acceptLoss,
 				version:    version,
 				channel:    channel,
 				gatewayURL: gatewayURL,
+				sig:        sig,
+				reqs:       reqs,
+				jsonOut:    jsonOut,
 			})
 		},
 	}
+	cmd.Flags().BoolVar(&jsonOut, "json", false, "Print one JSON document (plan, fidelity, writes, warnings) on stdout; prompts and progress go to stderr")
+	cmd.Flags().BoolVarP(&reqs.yes, "yes", "y", false, "Connect missing connectors without asking")
+	cmd.Flags().BoolVar(&reqs.noConnect, "no-connect", false, "Report missing connectors without offering to connect them")
+	cmd.Flags().BoolVar(&reqs.ignore, "ignore-requirements", false, "Install even if required connectors are not connected (warns)")
 
 	cmd.Flags().StringSliceVar(&toFlags, "to", nil, "Target provider(s); repeatable. Default: all detected providers")
 	cmd.Flags().StringVar(&scopeFlag, "scope", "user", "Scope to write to: user or project")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Print the fidelity report; do not write files")
 	cmd.Flags().BoolVar(&strict, "strict", false, "Abort if any field would be dropped")
+	cmd.Flags().BoolVar(&acceptLoss, "accept-loss", false, "Proceed despite non-security fidelity loss without an interactive prompt")
 	cmd.Flags().StringVar(&version, "version", "", "Catalog install only: exact semver (default: latest on --channel)")
 	cmd.Flags().StringVar(&channel, "channel", "", "Catalog install only: stable or beta (default: gateway's default channel)")
-	cmd.Flags().StringVar(&gatewayURL, "gateway-url", "", "Gateway URL for a catalog install (default: $GATEWAY_URL, config, or built-in default)")
+	cmd.Flags().StringVar(&gatewayURL, "gateway-url", "", "Gateway URL for a catalog install (default: $ZUANO_URL, then the config file)")
+	sig.add(cmd)
 
 	return cmd
 }
@@ -93,12 +119,26 @@ type skillInstallOpts struct {
 	scope      string
 	dryRun     bool
 	strict     bool
+	acceptLoss bool
 	version    string
 	channel    string
 	gatewayURL string
+	sig        signingFlags
+	reqs       requirementOpts
+	jsonOut    bool
 }
 
 func runSkillInstall(cmd *cobra.Command, arg string, opts skillInstallOpts) error {
+	finish, rep := beginJSON(cmd, opts.jsonOut, &artifactReport{Command: "skill install", DryRun: opts.dryRun})
+	return finish(doSkillInstall(cmd, arg, opts, rep))
+}
+
+func doSkillInstall(cmd *cobra.Command, arg string, opts skillInstallOpts, rep *artifactReport) error {
+	if !opts.dryRun {
+		if err := refuseInAgentMode(brand.Cmd("skill install")); err != nil {
+			return err
+		}
+	}
 	scope, err := parseScope(opts.scope)
 	if err != nil {
 		return err
@@ -112,18 +152,27 @@ func runSkillInstall(cmd *cobra.Command, arg string, opts skillInstallOpts) erro
 	var src *agentport.Skill
 	fromLabel := "local"
 	if isLocal {
-		// s1 (Go review suggestion): a stray same-named local dir would
+		// A stray same-named local dir would
 		// otherwise silently shadow a catalog id/slug with the same name —
 		// note it so the user isn't surprised the catalog was never checked.
 		fmt.Fprintf(cmd.ErrOrStderr(), "note: installing local path %q (not checking the catalog)\n", arg)
+		rep.warn(fmt.Sprintf("installing local path %q (the catalog was not checked)", arg))
 		src, err = agentport.LoadGenericSkill(arg)
 		if err != nil {
 			return fmt.Errorf("load %s: %w", arg, err)
 		}
 	} else {
 		fromLabel = "gateway"
-		src, err = fetchFromGateway(arg, opts)
+		var c *client.Client
+		src, c, err = fetchFromGateway(arg, opts)
 		if err != nil {
+			return err
+		}
+		id := src.Provenance.CatalogID
+		if id == "" {
+			id = arg
+		}
+		if err := ensureSkillRequirements(cmd, c, id, opts.reqs); err != nil {
 			return err
 		}
 	}
@@ -133,7 +182,7 @@ func runSkillInstall(cmd *cobra.Command, arg string, opts skillInstallOpts) erro
 		return err
 	}
 
-	return applyMigrationToTargets(cmd.OutOrStdout(), src, fromLabel, targets, scope, opts.dryRun, opts.strict)
+	return applyMigration(cmd.OutOrStdout(), rep, src, fromLabel, targets, scope, opts.dryRun, opts.strict, opts.acceptLoss)
 }
 
 // classifyInstallSource decides whether arg is a local filesystem path or a
@@ -143,8 +192,17 @@ func runSkillInstall(cmd *cobra.Command, arg string, opts skillInstallOpts) erro
 // id — catalog ids/slugs (res_abc123, pr-triage) never contain a path
 // separator, so this never produces a false "not found" for a genuine
 // catalog id.
+// isBareName reports whether arg could be a catalog id: no separator and no
+// leading dot or tilde that marks it as a path.
+func isBareName(arg string) bool {
+	return !strings.ContainsAny(arg, `/\`) && !strings.HasPrefix(arg, ".") && !strings.HasPrefix(arg, "~")
+}
+
 func classifyInstallSource(arg string) (isLocal bool, err error) {
 	if _, statErr := os.Stat(arg); statErr == nil {
+		if isBareName(arg) {
+			return false, fmt.Errorf("%q is both a catalog id and a path here: write ./%s for the local copy, or run from another directory to install the catalog skill", arg, arg)
+		}
 		return true, nil
 	}
 	if strings.ContainsRune(arg, '/') || (filepath.Separator != '/' && strings.ContainsRune(arg, filepath.Separator)) {
@@ -155,34 +213,38 @@ func classifyInstallSource(arg string) (isLocal bool, err error) {
 
 // fetchFromGateway resolves an authenticated gateway client and fetches
 // catalogID via catalog.FetchSkill, translating auth/offline/gateway-error
-// failures into the fail-closed degradation guidance. No files are ever
-// written on any of these paths.
+// failures into fail-closed guidance. No files are ever written on any of
+// these paths.
 // resolveGatewayURLOrFailClosed itself checks the root --offline flag
 // (cli.Offline()) and refuses with offlineGuidance before this ever reaches
 // client.Resolve.
-func fetchFromGateway(catalogID string, opts skillInstallOpts) (*agentport.Skill, error) {
+func fetchFromGateway(catalogID string, opts skillInstallOpts) (*agentport.Skill, *client.Client, error) {
 	gURL, err := resolveGatewayURLOrFailClosed(opts.gatewayURL)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	c, err := client.Resolve(gURL)
 	if err != nil {
 		if errors.Is(err, client.ErrNotLoggedIn) {
-			return nil, fmt.Errorf("%s", offlineGuidance)
+			return nil, nil, fmt.Errorf("%s", offlineGuidance)
 		}
-		return nil, err
+		return nil, nil, err
 	}
 
-	skill, err := catalog.FetchSkill(c, catalogID, opts.version, opts.channel)
+	verify, err := signingOption(gURL, opts.sig)
 	if err != nil {
-		return nil, translateGatewayFetchError(catalogID, err)
+		return nil, nil, err
 	}
-	return skill, nil
+	skill, err := catalog.FetchSkill(c, catalogID, opts.version, opts.channel, verify)
+	if err != nil {
+		return nil, nil, translateGatewayFetchError(catalogID, err)
+	}
+	return skill, c, nil
 }
 
 // translateGatewayFetchError maps catalog.FetchSkill's sentinel errors to
-// user-facing degradation guidance.
+// user-facing guidance.
 func translateGatewayFetchError(catalogID string, err error) error {
 	switch {
 	case errors.Is(err, catalog.ErrNoAccess):
@@ -202,7 +264,7 @@ func translateGatewayFetchError(catalogID string, err error) error {
 // --to was omitted — every detected provider. Unlike
 // resolveMigrateTargets, there's no --from adapter to exclude: an install's
 // source is an arbitrary local path or a gateway catalog id, never one of
-// the loaded skill providers itself.
+// the 4 providers itself.
 func resolveInstallTargets(to []string) ([]agentport.Adapter, error) {
 	if len(to) == 0 {
 		targets := agentport.DetectedProviders()

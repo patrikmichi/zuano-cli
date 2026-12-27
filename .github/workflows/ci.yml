@@ -10,6 +10,8 @@ permissions:
 
 env:
   GOVULNCHECK_VERSION: "v1.8.0"
+  GITLEAKS_VERSION: "v8.30.1"
+  GOLANGCI_LINT_VERSION: "v2.16.0"
   GORELEASER_VERSION: "v2.18.2"
 
 jobs:
@@ -27,17 +29,122 @@ jobs:
           cache: true
           cache-dependency-path: go.sum
 
+      - name: gofmt
+        run: |
+          out="$(gofmt -l .)"
+          if [ -n "$out" ]; then
+            echo "gofmt needs to be run on:"; echo "$out"; exit 1
+          fi
+
+      - name: Internal labels
+        run: |
+          bash scripts/check-internal-labels.test.sh
+          bash scripts/check-internal-labels.sh
+
+      - name: Denylist scan refuses an empty list
+        run: bash .github/scripts/scan-denylist.test.sh
+
       - name: Build
         run: go build ./...
 
       - name: Vet
         run: go vet ./...
 
+      - name: Vet (Windows build tags)
+        run: GOOS=windows go vet ./...
+
+      - name: Lint
+        run: go run "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_LINT_VERSION}" run ./...
+
       - name: Test
-        run: go test -race ./...
+        run: go test -race -coverprofile=coverage.out ./...
+
+      # Floors: 85% of statements in total, 80% in every package. main.go
+      # and generated files are excluded; scripts/check-coverage.sh says why.
+      - name: Coverage
+        run: |
+          bash scripts/check-coverage.test.sh
+          bash scripts/check-coverage.sh coverage.out
 
       - name: Vulnerability scan
         run: go run "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}" ./...
+
+      # Fixtures and tests must never hold anything shaped like a real
+      # credential, so GitHub's secret scanning has nothing to flag.
+      - name: Secret scan
+        run: go run "github.com/zricethezav/gitleaks/v8@${GITLEAKS_VERSION}" dir . --redact --no-banner --verbose
+
+  # Runs every test against the documents the gateway keeps in
+  # gateway/contract-fixtures, its OpenAPI document and its published schemas,
+  # so a gateway change that the client does not understand fails here. The
+  # gateway's fixtures are laid over the vendored ones (the gateway's win); the
+  # fixtures only the client keeps stay as vendored.
+  #
+  # Repository settings: secret GATEWAY_REPO_READ_TOKEN (read-only contents on
+  # the gateway repository), variables GATEWAY_REPO (default patrikmichi/zuano)
+  # and GATEWAY_REF (default main; the branch or tag to compare with).
+  #
+  # Only a pull request from a fork, which gets no secrets, skips the job, and
+  # a skipped job shows as skipped. On this repository's own branches a missing
+  # token, a failed checkout or missing fixtures fail the job.
+  gateway-contract:
+    name: gateway-contract
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    steps:
+      - name: Gateway token is configured
+        env:
+          GATEWAY_REPO_READ_TOKEN: ${{ secrets.GATEWAY_REPO_READ_TOKEN }}
+        run: |
+          if [ -z "$GATEWAY_REPO_READ_TOKEN" ]; then
+            echo "::error title=gateway-contract::set the GATEWAY_REPO_READ_TOKEN repository secret (a read-only token for ${{ vars.GATEWAY_REPO || 'patrikmichi/zuano' }}); without it the gateway's fixtures are not checked"
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Checkout the gateway's fixtures
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: ${{ vars.GATEWAY_REPO || 'patrikmichi/zuano' }}
+          ref: ${{ vars.GATEWAY_REF || 'main' }}
+          token: ${{ secrets.GATEWAY_REPO_READ_TOKEN }}
+          path: gateway-src
+          sparse-checkout: |
+            gateway/contract-fixtures
+            gateway/openapi
+            gateway/public/schemas
+          persist-credentials: false
+
+      - name: The fixtures are there
+        run: |
+          fixtures=gateway-src/gateway/contract-fixtures
+          for need in "$fixtures" gateway-src/gateway/openapi/v1.json gateway-src/gateway/public/schemas/policy/v1.json; do
+            if [ ! -e "$need" ]; then
+              echo "::error title=gateway-contract::${{ vars.GATEWAY_REPO || 'patrikmichi/zuano' }}@${{ vars.GATEWAY_REF || 'main' }} has no ${need#gateway-src/}"
+              exit 1
+            fi
+          done
+          if [ -z "$(find "$fixtures" -name '*.json' -print -quit)" ]; then
+            echo "::error title=gateway-contract::$fixtures holds no fixtures"
+            exit 1
+          fi
+          # The client's own fixtures fill in what the gateway does not keep.
+          cp -rn internal/cli/testdata/contracts/. "$fixtures"/
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Tests against the gateway's documents
+        env:
+          ZUANO_CONTRACT_FIXTURES: ${{ github.workspace }}/gateway-src/gateway/contract-fixtures
+          ZUANO_GATEWAY_OPENAPI: ${{ github.workspace }}/gateway-src/gateway/openapi/v1.json
+        run: go test -count=1 ./...
 
   hostname-denylist:
     name: no denylisted hostname in source or binaries

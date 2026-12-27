@@ -144,7 +144,7 @@ func TestExtractTarGz_SkipsHardlinkEntry(t *testing.T) {
 func TestExtractTarGz_RejectsEntryCountBomb(t *testing.T) {
 	dest := t.TempDir()
 	var entries []tarEntry
-	for i := 0; i < MaxBundleEntries+10; i++ {
+	for i := range MaxBundleEntries + 10 {
 		entries = append(entries, tarEntry{name: filepath.Join("f", string(rune('a'+i%26)), "x.txt"), body: []byte("x")})
 	}
 	bomb := buildTarGz(t, entries)
@@ -159,7 +159,7 @@ func TestExtractTarGz_RejectsSizeBomb(t *testing.T) {
 	var entries []tarEntry
 	// enough entries * 1 MiB to exceed MaxBundleBytes (50 MiB), staying well
 	// under MaxBundleEntries so the entry-count cap doesn't trigger first.
-	for i := 0; i < 60; i++ {
+	for i := range 60 {
 		entries = append(entries, tarEntry{name: filepathJoinf("big", i), body: big})
 	}
 	bomb := buildTarGz(t, entries)
@@ -200,7 +200,7 @@ func TestExtractTarGz_RegularFileOverExistingDirErrors(t *testing.T) {
 
 // buildTruncatedTarGz writes a single tar entry whose HEADER declares
 // declaredSize bytes but whose ACTUAL body is shorter (len(actualBody) <
-// declaredSize) — simulating a truncated/malformed archive (m1 regression).
+// declaredSize) — simulating a truncated/malformed archive.
 // tar.Writer only detects a short write at the NEXT WriteHeader/Close call,
 // so by deliberately never calling either, the raw buffer we gzip contains
 // exactly: a complete, valid header block + a short, unpadded body — which

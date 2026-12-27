@@ -1,0 +1,27 @@
+{
+  "items": [
+    {
+      "id": "job_01J9ZK3",
+      "kind": "agent_run",
+      "status": "running",
+      "progress": { "steps_done": 2, "steps_total": 5 },
+      "error": null,
+      "attempts": 1,
+      "createdAt": "2026-10-16T12:00:00.000Z",
+      "startedAt": "2026-10-16T12:00:02.000Z",
+      "finishedAt": null
+    },
+    {
+      "id": "job_01J9ZH8",
+      "kind": "webhook_delivery",
+      "status": "dead",
+      "progress": {},
+      "error": "target answered 500 for 24 hours",
+      "attempts": 7,
+      "createdAt": "2026-10-15T08:00:00.000Z",
+      "startedAt": "2026-10-15T08:00:01.000Z",
+      "finishedAt": "2026-10-16T08:00:05.000Z"
+    }
+  ],
+  "nextCursor": "2026-10-15T08:00:00.000Z|job_01J9ZH8"
+}

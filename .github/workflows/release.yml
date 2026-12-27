@@ -17,6 +17,7 @@ permissions:
 
 env:
   GOVULNCHECK_VERSION: "v1.8.0"
+  GOLANGCI_LINT_VERSION: "v2.16.0"
   GORELEASER_VERSION: "v2.18.2"
   MODULE: github.com/patrikmichi/zuano-cli
 
@@ -67,8 +68,39 @@ jobs:
           cache: true
           cache-dependency-path: go.sum
 
+      # The same gates as ci.yml, so a tag cannot ship what a pull request
+      # would have been refused.
+      - name: gofmt
+        run: |
+          out="$(gofmt -l .)"
+          if [ -n "$out" ]; then
+            echo "gofmt needs to be run on:"; echo "$out"; exit 1
+          fi
+
+      - name: Internal labels
+        run: |
+          bash scripts/check-internal-labels.test.sh
+          bash scripts/check-internal-labels.sh
+
+      - name: Build
+        run: go build ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Vet (Windows build tags)
+        run: GOOS=windows go vet ./...
+
+      - name: Lint
+        run: go run "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_LINT_VERSION}" run ./...
+
       - name: Test
-        run: go test -race ./...
+        run: go test -race -coverprofile=coverage.out ./...
+
+      - name: Coverage
+        run: |
+          bash scripts/check-coverage.test.sh
+          bash scripts/check-coverage.sh coverage.out
 
       - name: Vulnerability scan
         run: go run "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}" ./...
@@ -90,6 +122,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      packages: write
       id-token: write
       attestations: write
     env:
@@ -113,6 +146,17 @@ jobs:
 
       - name: Install syft
         uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+
+      # The connector image is built for two platforms and pushed to ghcr.io.
+      - name: Set up buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Sign in to the image registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Release notes
         id: notes

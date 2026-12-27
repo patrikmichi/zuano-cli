@@ -30,7 +30,7 @@ func TestEvalRunCloudWaitsAndPrintsTheSummary(t *testing.T) {
 	fastPolling(t)
 	var polls atomic.Int32
 	gw := a2aGateway(t, routeFns{
-		"POST /api/evals/runs": jsonReply(202, `{"runId":"evr_1","estimate":{"units":40,"cost_nano":1000}}`),
+		"POST /api/evals/runs": jsonReply(202, `{"runId":"evr_1","estimate":{"units":40,"maxPlatformNano":1000}}`),
 		"GET /api/evals/runs/evr_1": func(_ *packServer, w http.ResponseWriter, r *http.Request) {
 			status := "running"
 			if polls.Add(1) >= 3 {

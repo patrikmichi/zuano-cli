@@ -96,7 +96,7 @@ func TestGatewayRouteTableMatchesRoutesTheCLIDependsOn(t *testing.T) {
 	}
 	// The gateway answers an unknown address under /api with a JSON 404; the
 	// table must not list that catch-all, or every made-up route would pass.
-	for _, gone := range []string{"GET /api/marketplace/manifest", "GET /api/marketplace/plugin/a/b", "GET /api/org/usage", "GET /api/made-up", "POST /api/made-up/route", "GET /api/me/nothing-here"} {
+	for _, gone := range []string{"GET /api/org/usage", "GET /api/made-up", "POST /api/made-up/route", "GET /api/me/nothing-here"} {
 		method, path, _ := strings.Cut(gone, " ")
 		for _, r := range routes {
 			if r.method == method && r.pattern.MatchString(path) {

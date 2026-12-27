@@ -357,8 +357,9 @@ func evalRunCloud(cmd *cobra.Command, f evalRunFlags) error {
 	var started struct {
 		RunID    string `json:"runId"`
 		Estimate struct {
-			Units    int   `json:"units"`
-			CostNano int64 `json:"cost_nano"`
+			Units int `json:"units"`
+			// MaxPlatformNano is the most the platform's models may cost; absent when only the organization's own keys run.
+			MaxPlatformNano float64 `json:"maxPlatformNano,omitempty"`
 		} `json:"estimate"`
 	}
 	if _, err := gatewayWrite(cmd, c, f.jsonOut, http.MethodPost, "/api/evals/runs", body, &started); err != nil {

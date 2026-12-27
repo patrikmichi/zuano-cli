@@ -189,6 +189,11 @@ type packInstall struct {
 		Slug    string `json:"slug"`
 		Version string `json:"version"`
 	} `json:"pack"`
+}
+
+// packInstallDetail is one install read by its id, which also lists what was done.
+type packInstallDetail struct {
+	packInstall
 	Ops []struct {
 		ApplySeq int               `json:"applySeq"`
 		Seq      int               `json:"seq"`
@@ -709,7 +714,7 @@ func packStatusCmd() *cobra.Command {
 				return err
 			}
 			var doc struct {
-				Install packInstall `json:"install"`
+				Install packInstallDetail `json:"install"`
 			}
 			raw, err := gatewayJSON(cmd.Context(), c, http.MethodGet, installsPath(in.ID), nil, &doc)
 			if err != nil {

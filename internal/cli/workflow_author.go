@@ -26,7 +26,6 @@ const (
 type workflowIssue struct {
 	Pointer string `json:"pointer"`
 	Message string `json:"message"`
-	StepID  string `json:"stepId"`
 }
 
 type workflowAnalysis struct {

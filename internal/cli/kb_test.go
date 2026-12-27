@@ -179,8 +179,8 @@ func TestKbCommandsSendWhatTheOpenAPIDescribes(t *testing.T) {
 		}
 	}
 	// The commands cover every knowledge base operation but these: the first
-	// two have no command, and publishing a site is browser-session only.
-	notCommands := map[string]bool{"POST /kb/captures": true, "GET /kb/pages/{id}/html": true, "POST /kb/sites": true}
+	// two have no command, and the others are browser-session only.
+	notCommands := map[string]bool{"POST /kb/captures": true, "GET /kb/pages/{id}/html": true, "POST /kb/sites": true, "GET /kb/documents": true, "GET /kb/sources/browse": true}
 	for template, ops := range doc.Paths {
 		if !strings.HasPrefix(template, "/kb/") {
 			continue

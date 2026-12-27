@@ -20,11 +20,14 @@ DELETE /api/admin/networks/{}
 DELETE /api/admin/networks/{}/bindings/{}
 DELETE /api/admin/networks/{}/enrollment-tokens/{}
 DELETE /api/admin/oauth-apps
+DELETE /api/admin/sync-profiles/{}
 DELETE /api/admin/tool-blocks
 DELETE /api/approvals/session-grants/{}
 DELETE /api/artifacts/custom-domains/{}
 DELETE /api/artifacts/serve
 DELETE /api/artifacts/sites/{}
+DELETE /api/artifacts/sites/{}/tables/{}
+DELETE /api/artifacts/sites/{}/tables/{}/rows/{}
 DELETE /api/catalog/mcp-server/{}/credential
 DELETE /api/catalog/mcp-server/{}/oauth/client
 DELETE /api/catalog/mcp-server/{}/oauth/disconnect
@@ -76,11 +79,13 @@ DELETE /api/v1/connect-branding
 DELETE /api/v1/connected-accounts/{}
 DELETE /api/v1/connectors/drafts/{}
 DELETE /api/v1/connectors/drafts/{}/credentials
+DELETE /api/v1/conversations/{}
 DELETE /api/v1/domains/{}
 DELETE /api/v1/end-users/{}
 DELETE /api/v1/end-users/{}/passkeys/{}
 DELETE /api/v1/files/{}
 DELETE /api/v1/files/{}/public-links/{}
+DELETE /api/v1/job-profiles/{}
 DELETE /api/v1/kb/pages/{}/grants
 DELETE /api/v1/kb/pages/{}/run-links
 DELETE /api/v1/kb/sources/{}
@@ -115,7 +120,7 @@ DELETE /api/v1/sessions/{}/files/{}
 DELETE /api/v1/sessions/{}/mcp
 DELETE /api/v1/sessions/{}/memory/{}
 DELETE /api/v1/sessions/{}/tokens/{}
-DELETE /api/v1/sso
+DELETE /api/v1/sso/{}
 DELETE /api/v1/support-grants
 DELETE /api/v1/triggers/{}
 DELETE /api/v1/webhooks/endpoints/{}
@@ -164,6 +169,7 @@ GET /api/admin/catalog/resources/{}/host/logs
 GET /api/admin/catalog/resources/{}/visibility-requests
 GET /api/admin/catalog/review
 GET /api/admin/catalog/review/{}
+GET /api/admin/cedar-policy
 GET /api/admin/chat/installations
 GET /api/admin/chat/installations/{}/channels
 GET /api/admin/chat/reachability
@@ -208,7 +214,10 @@ GET /api/admin/oauth/callback
 GET /api/admin/organization
 GET /api/admin/platform/models/prices
 GET /api/admin/platform/subprocessors
+GET /api/admin/residency
 GET /api/admin/session-skills/settings
+GET /api/admin/sync-profiles
+GET /api/admin/sync-profiles/drift
 GET /api/admin/tool-blocks
 GET /api/agents
 GET /api/agents/devices
@@ -218,6 +227,7 @@ GET /api/agents/shadow-mcp/quarantine
 GET /api/agents/{}
 GET /api/agents/{}/access
 GET /api/agents/{}/activity
+GET /api/agents/{}/knowledge
 GET /api/agents/{}/reviews
 GET /api/approvals
 GET /api/approvals/link
@@ -233,6 +243,8 @@ GET /api/artifacts/serve
 GET /api/artifacts/sites
 GET /api/artifacts/sites/{}
 GET /api/artifacts/sites/{}/releases
+GET /api/artifacts/sites/{}/tables
+GET /api/artifacts/sites/{}/tables/{}/rows
 GET /api/auditor/audit
 GET /api/auditor/dlp-stats
 GET /api/auditor/erasure-proofs/{}
@@ -322,12 +334,14 @@ GET /api/cron/billing-reconcile
 GET /api/cron/billing-storage-snapshot
 GET /api/cron/billing-usage-alerts
 GET /api/cron/billing-usage-rollup
+GET /api/cron/blob-orphan-sweep
 GET /api/cron/catalog-app-health
 GET /api/cron/catalog-app-lifecycle
 GET /api/cron/catalog-field-success
 GET /api/cron/catalog-live-smoke
 GET /api/cron/catalog-metrics
 GET /api/cron/code-run-sweep
+GET /api/cron/compliance-export-expiry
 GET /api/cron/compliance-schedule-tick
 GET /api/cron/credentials-configured-drift
 GET /api/cron/credit-grant-expiry
@@ -445,8 +459,13 @@ GET /api/invite/authorize
 GET /api/invite/callback
 GET /api/keys
 GET /api/marketplace/managed-settings
+GET /api/marketplace/manifest
+GET /api/marketplace/plugin/{}/{}
 GET /api/marketplace/publish/{}/status
 GET /api/marketplace/skills/quality
+GET /api/marketplace/skills/{}/content
+GET /api/marketplace/skills/{}/content/file
+GET /api/marketplace/skills/{}/content/history
 GET /api/marketplace/skills/{}/drafts
 GET /api/marketplace/skills/{}/drafts/{}
 GET /api/marketplace/skills/{}/evals/runs
@@ -545,6 +564,7 @@ GET /api/v1/agency/report-schedules
 GET /api/v1/agency/rollouts/{}
 GET /api/v1/agency/usage
 GET /api/v1/apps/requests
+GET /api/v1/audit
 GET /api/v1/auth-configs
 GET /api/v1/auth-configs/{}
 GET /api/v1/billing/change-plan/preview
@@ -585,6 +605,9 @@ GET /api/v1/connectors/drafts/{}/risk
 GET /api/v1/connectors/drafts/{}/versions
 GET /api/v1/connectors/drafts/{}/versions/{}
 GET /api/v1/connectors/proxy
+GET /api/v1/conversation-options
+GET /api/v1/conversations
+GET /api/v1/conversations/{}
 GET /api/v1/domains
 GET /api/v1/end-users
 GET /api/v1/end-users/{}
@@ -592,9 +615,14 @@ GET /api/v1/end-users/{}/passkeys
 GET /api/v1/files
 GET /api/v1/files/{}
 GET /api/v1/files/{}/download
+GET /api/v1/files/{}/preview
 GET /api/v1/files/{}/public-links
+GET /api/v1/job-profiles
+GET /api/v1/job-profiles/catalog
+GET /api/v1/job-profiles/{}
 GET /api/v1/jobs
 GET /api/v1/jobs/{}
+GET /api/v1/kb/documents
 GET /api/v1/kb/documents/{}
 GET /api/v1/kb/pages/{}
 GET /api/v1/kb/pages/{}/backlinks
@@ -605,6 +633,7 @@ GET /api/v1/kb/pages/{}/versions
 GET /api/v1/kb/search
 GET /api/v1/kb/search/status
 GET /api/v1/kb/sources
+GET /api/v1/kb/sources/browse
 GET /api/v1/kb/sources/{}
 GET /api/v1/kb/sources/{}/documents
 GET /api/v1/kb/spaces
@@ -644,6 +673,7 @@ GET /api/v1/me/delegations
 GET /api/v1/me/export
 GET /api/v1/me/notification-preferences
 GET /api/v1/models
+GET /api/v1/models/accounts
 GET /api/v1/models/defaults
 GET /api/v1/models/settings
 GET /api/v1/org/gateway-settings
@@ -666,6 +696,7 @@ GET /api/v1/platform/market/flags
 GET /api/v1/platform/market/ledger
 GET /api/v1/platform/market/publishers
 GET /api/v1/platform/market/submissions
+GET /api/v1/platform/models/switch
 GET /api/v1/platform/recipes/candidates
 GET /api/v1/policy/document
 GET /api/v1/policy/pending/{}
@@ -755,6 +786,7 @@ GET /api/v1/workflows/settings
 GET /api/v1/workflows/studio/drafts
 GET /api/v1/workflows/studio/drafts/{}
 GET /api/v1/workflows/studio/drafts/{}/diff
+GET /api/v1/workflows/studio/drafts/{}/installation
 GET /api/v1/workflows/studio/drafts/{}/revisions
 GET /api/v1/workflows/studio/drafts/{}/samples
 GET /api/v1/workflows/studio/drafts/{}/simulate
@@ -799,6 +831,7 @@ PATCH /api/admin/organization
 PATCH /api/agents/{}
 PATCH /api/artifacts/serve
 PATCH /api/artifacts/sites/{}
+PATCH /api/artifacts/sites/{}/tables/{}
 PATCH /api/compliance/ai-systems/{}
 PATCH /api/compliance/incidents/{}
 PATCH /api/compliance/schedules/{}
@@ -818,8 +851,10 @@ PATCH /api/v1/catalog/federated/{}
 PATCH /api/v1/connected-accounts/{}
 PATCH /api/v1/connected-accounts/{}/credentials
 PATCH /api/v1/connectors/drafts/{}
+PATCH /api/v1/conversations/{}
 PATCH /api/v1/end-users/{}
 PATCH /api/v1/files/{}
+PATCH /api/v1/job-profiles/{}
 PATCH /api/v1/kb/pages/{}
 PATCH /api/v1/kb/sources/{}
 PATCH /api/v1/kb/spaces/{}
@@ -898,6 +933,7 @@ POST /api/admin/platform/credits/grants
 POST /api/admin/platform/models/prices
 POST /api/admin/recovery
 POST /api/admin/service-access/approve
+POST /api/admin/sync-profiles
 POST /api/admin/tool-blocks
 POST /api/agents/devices/report
 POST /api/agents/shadow-mcp/quarantine/actions
@@ -919,7 +955,10 @@ POST /api/artifacts/releases/{}/preview-session
 POST /api/artifacts/serve
 POST /api/artifacts/sites/{}/access-requests
 POST /api/artifacts/sites/{}/activate
+POST /api/artifacts/sites/{}/preview-session
 POST /api/artifacts/sites/{}/restore
+POST /api/artifacts/sites/{}/tables
+POST /api/artifacts/sites/{}/tables/{}/rows
 POST /api/artifacts/uploads
 POST /api/artifacts/uploads/{}/finalize
 POST /api/auth/break-glass/options
@@ -953,6 +992,7 @@ POST /api/cli/feed-token
 POST /api/cli/logout
 POST /api/cli/refresh
 POST /api/cli/services/authorize
+POST /api/cli/sync/drift
 POST /api/cli/token
 POST /api/clockify/call
 POST /api/compliance/access-reviews
@@ -1029,6 +1069,9 @@ POST /api/intervals-icu/call
 POST /api/keys
 POST /api/loadtest-echo/mcp
 POST /api/marketplace/publish
+POST /api/marketplace/skills
+POST /api/marketplace/skills/{}/content/publish
+POST /api/marketplace/skills/{}/content/restore
 POST /api/marketplace/skills/{}/drafts/{}/promote
 POST /api/marketplace/skills/{}/evals/import
 POST /api/marketplace/skills/{}/evals/runs
@@ -1055,6 +1098,7 @@ POST /api/onboarding/organizations
 POST /api/org/{}/export
 POST /api/org/{}/observability/settings/test
 POST /api/orgs/active
+POST /api/orgs/leave
 POST /api/packs
 POST /api/packs/installs/{}/plans
 POST /api/packs/plans/{}/apply
@@ -1151,6 +1195,8 @@ POST /api/v1/connectors/drafts/{}/publish
 POST /api/v1/connectors/drafts/{}/test
 POST /api/v1/connectors/drafts/{}/versions/{}/restore
 POST /api/v1/connectors/import
+POST /api/v1/conversations
+POST /api/v1/conversations/{}/messages
 POST /api/v1/domains
 POST /api/v1/domains/{}/verify
 POST /api/v1/end-users
@@ -1158,6 +1204,10 @@ POST /api/v1/end-users/{}/passkey-enrollments
 POST /api/v1/files
 POST /api/v1/files/{}/complete
 POST /api/v1/files/{}/public-links
+POST /api/v1/job-profiles
+POST /api/v1/job-profiles/preview
+POST /api/v1/job-profiles/{}/activate
+POST /api/v1/job-profiles/{}/archive
 POST /api/v1/jobs/{}/cancel
 POST /api/v1/jobs/{}/retry
 POST /api/v1/kb/captures
@@ -1203,6 +1253,7 @@ POST /api/v1/market/subscriptions/{}/cancel
 POST /api/v1/market/subscriptions/{}/cap
 POST /api/v1/me/account-deletion
 POST /api/v1/me/erasure
+POST /api/v1/models/accounts/{}/check
 POST /api/v1/models/settings/resume
 POST /api/v1/passkeys/register/options
 POST /api/v1/passkeys/register/verify
@@ -1254,8 +1305,12 @@ POST /api/v1/sessions/{}/files
 POST /api/v1/sessions/{}/files/{}/complete
 POST /api/v1/sessions/{}/mcp
 POST /api/v1/sessions/{}/tokens
-POST /api/v1/sso/test
+POST /api/v1/sso
+POST /api/v1/sso/{}/test
 POST /api/v1/step-up/options
+POST /api/v1/step-up/requests/{}/options
+POST /api/v1/step-up/requests/{}/refuse
+POST /api/v1/step-up/requests/{}/verify
 POST /api/v1/step-up/verify
 POST /api/v1/support-grants
 POST /api/v1/triggers
@@ -1275,6 +1330,7 @@ POST /api/v1/webhooks/triggers/{}/test
 POST /api/v1/workflows/draft
 POST /api/v1/workflows/installations
 POST /api/v1/workflows/installations/{}/consent
+POST /api/v1/workflows/installations/{}/draft
 POST /api/v1/workflows/installations/{}/grants/renew
 POST /api/v1/workflows/installations/{}/keep
 POST /api/v1/workflows/installations/{}/preapprovals
@@ -1301,6 +1357,7 @@ POST /api/v1/workflows/studio/drafts/{}/ai-edit/{}/accept
 POST /api/v1/workflows/studio/drafts/{}/ai-edit/{}/reject
 POST /api/v1/workflows/studio/drafts/{}/branch-sample
 POST /api/v1/workflows/studio/drafts/{}/checkpoints
+POST /api/v1/workflows/studio/drafts/{}/installation
 POST /api/v1/workflows/studio/drafts/{}/lock
 POST /api/v1/workflows/studio/drafts/{}/lock/takeover
 POST /api/v1/workflows/studio/drafts/{}/publish
@@ -1322,6 +1379,7 @@ POST /api/v1/workflows/{}/recommendations
 POST /api/v1/workflows/{}/recommendations/{}/{}
 POST /api/v1/workflows/{}/runs
 POST /api/webhooks/in/{}
+POST /api/webhooks/inbound/{}/{}
 POST /api/{}/call
 POST /api/{}/mcp
 POST /m/{}/git/{*}
@@ -1335,6 +1393,7 @@ PUT /api/admin/catalog/resources/{}/assignments
 PUT /api/admin/catalog/resources/{}/egress
 PUT /api/admin/catalog/resources/{}/enabled
 PUT /api/admin/catalog/resources/{}/pin
+PUT /api/admin/cedar-policy
 PUT /api/admin/compliance/customer-key
 PUT /api/admin/compliance/ip-allowlist
 PUT /api/admin/compliance/zero-data-retention
@@ -1344,9 +1403,12 @@ PUT /api/admin/injection-filter
 PUT /api/admin/marketplace/auto-update
 PUT /api/admin/oauth-apps
 PUT /api/admin/platform/subprocessors
+PUT /api/admin/residency
 PUT /api/admin/session-skills/settings
+PUT /api/admin/sync-profiles/{}
 PUT /api/agents/lifecycle
 PUT /api/agents/shadow-mcp/quarantine
+PUT /api/agents/{}/knowledge
 PUT /api/artifacts/org
 PUT /api/artifacts/serve
 PUT /api/artifacts/sites/{}/sharing
@@ -1356,6 +1418,7 @@ PUT /api/compliance/profile
 PUT /api/evals/baselines/{}/{}
 PUT /api/evals/settings
 PUT /api/firewall/upstreams/{}/env
+PUT /api/marketplace/skills/{}/content
 PUT /api/org/plugin-feeds
 PUT /api/org/{}/observability/settings
 PUT /api/scim/v2/{*}
@@ -1391,6 +1454,7 @@ PUT /api/v1/platform/billing/plans/{}
 PUT /api/v1/platform/catalog/apps/{}/status
 PUT /api/v1/platform/managed-apps
 PUT /api/v1/platform/managed-apps/{}/review
+PUT /api/v1/platform/models/switch
 PUT /api/v1/platform/recipes/candidates/{}
 PUT /api/v1/policy/management
 PUT /api/v1/policy/repo
@@ -1398,7 +1462,7 @@ PUT /api/v1/policy/repo/token
 PUT /api/v1/risk-policy/cells
 PUT /api/v1/security/settings
 PUT /api/v1/sessions/{}/memory/{}
-PUT /api/v1/sso
+PUT /api/v1/sso/{}
 PUT /api/v1/webhooks/endpoints/{}
 PUT /api/v1/workflows/installations/{}/pin
 PUT /api/v1/workflows/studio/drafts/{}
